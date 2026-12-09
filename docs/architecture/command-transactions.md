@@ -71,6 +71,29 @@ catalog seed (`infrastructure/docker/seed-demo-catalog.py`). CLI `import-catalog
 Compose seed read their input file before the gated transaction; the AI governance seed still
 reads its local files inside it (TB-ADR29-07).
 
+### Retry ownership (ADR 0029 §10 D8.4)
+
+Whole-command retry belongs to the command entry point, never to a nested operation:
+
+| Writer | Transaction owner | Retry |
+|---|---|---|
+| REST mutation (`run_api_command` + `tenant_command_boundary`) | `CommandBoundary` | whole command, bounded |
+| CLI commands, AI governance seed, Compose seed (`run_command` + `CommandBoundary`) | `CommandBoundary` | whole command, bounded |
+| Nested service / unit of work inside one of the above | the outer boundary | none; errors propagate to the owner |
+| Standalone direct service write (fresh Engine-bound transaction) | the caller's session scope | **single attempt**; known rollbacks are reported as `RetryableCommandRollback`, timeouts and uncertain commits are translated; a caller that needs retries wraps the *whole* call in `run_command` |
+| Raw `SQLAlchemyUnitOfWork(session_factory)` on a fresh Engine-bound transaction | the unit of work | same as the standalone service write |
+
+Production inventory (29.1b): every production write enters through a row of the first two
+kinds. Standalone service writes and raw-factory units of work on a fresh transaction are used
+only by tests and trusted scripts; raw-factory units of work in production code
+(`ai_governance_demo.py`, `seed-demo-catalog.py`) are always joined to the seed's gated
+command and therefore nested. Identity resolution during authentication is a deliberately
+ungated write (ADR 0029 §10); tenant listing and authorization reads are not writes.
+
+`transaction_timeout` (PostgreSQL ≥ 17) terminates the backend (`25P04`); the command fails as
+`CommandTimeout` after one attempt, nothing persists, and the pool replaces the terminated
+connection (`test_command_contract_hardening.py`).
+
 ## Reads
 
 Pure reads use `read_scope` / `snapshot_read_transaction`: REPEATABLE READ, READ ONLY, no gate,

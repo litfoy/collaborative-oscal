@@ -408,6 +408,17 @@ def _translate(error: BaseException, operation: str, *, committing: bool) -> Bas
     return None
 
 
+def translate_command_error(
+    error: BaseException, operation: str, *, committing: bool
+) -> BaseException | None:
+    """Map a database error of a command-owning transaction to its command outcome.
+
+    For the transaction *owner* only (boundary, standalone service or unit of work); nested
+    participants re-raise unchanged and the owner translates once.
+    """
+    return _translate(error, operation, committing=committing)
+
+
 def _rollback_quietly(session: Session) -> None:
     try:
         session.rollback()

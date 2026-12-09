@@ -46,9 +46,11 @@ from app.persistence.command_boundary import (
     CommandRetryExhausted,
     CommandTimeout,
     InstallationGateTimeout,
+    RetryableCommandRollback,
     UnsupportedTransactionContext,
     connection_holds_installation_gate,
     holds_installation_gate,
+    run_command,
     snapshot_read_transaction,
 )
 from app.persistence.database_roles import RUNTIME_ROLE, create_role_engine
@@ -761,3 +763,173 @@ def test_compose_seed_failure_does_not_reach_the_installation_gate_without_demo_
     with pytest.raises(RuntimeError, match="requires AUTH_MODE=demo"):
         compose_seed.main()
     assert not started.is_set()
+
+
+# --- transaction_timeout (PostgreSQL 17) ---------------------------------------------------
+
+
+def test_transaction_timeout_terminates_an_overlong_command_without_effects_or_retry(
+    graph: RuntimeGraph,
+    runtime_session_factory: sessionmaker[Session],
+    owner_session_factory: sessionmaker[Session],
+    owner_engine: Engine,
+    database_role_urls: dict[str, str],
+) -> None:
+    """Every statement stays below statement_timeout; the transaction as a whole exceeds
+    transaction_timeout. PostgreSQL terminates the session (25P04), the command fails as a
+    timeout after exactly one attempt, nothing persists and the pool hands out a usable
+    connection afterwards."""
+    engine = create_role_engine(
+        database_role_urls[RUNTIME_ROLE], RUNTIME_ROLE, poolclass=QueuePool, pool_size=1,
+        max_overflow=0,
+    )  # fmt: skip
+    try:
+        with engine.connect() as probe:
+            version = int(probe.execute(text("SHOW server_version_num")).scalar_one())
+        if version < 170000:
+            pytest.fail("transaction_timeout requires PostgreSQL 17; the test clusters run 17.x.")
+        factory = sessionmaker(bind=engine, expire_on_commit=False)
+        limits = CommandLimits(
+            gate_timeout_ms=500,
+            lock_timeout_ms=500,
+            statement_timeout_ms=1_500,
+            transaction_timeout_ms=1_500,
+            max_attempts=3,
+            retry_backoff_ms=0,
+        )
+        before = _profile(graph, runtime_session_factory)
+        attempts: list[int] = []
+
+        def operation() -> None:
+            with CommandBoundary(factory, limits, operation="test.tx_timeout").transaction() as (
+                session
+            ):
+                attempts.append(session.execute(text("SELECT pg_backend_pid()")).scalar_one())
+                _update_profile(lambda: _joined(session), graph, before, "Overlong")
+                for _ in range(10):  # each statement < statement_timeout; total > 1.5 s
+                    session.execute(text("SELECT pg_sleep(0.4)"))
+
+        started = time.monotonic()
+        with pytest.raises(CommandTimeout) as raised:
+            run_command(operation, limits=limits, name="test.tx_timeout")
+        elapsed = time.monotonic() - started
+        assert raised.value.sqlstate == "25P04"  # idle/active transaction_timeout
+        assert len(attempts) == 1  # a timeout is never retried
+        assert 1.4 <= elapsed < 4.0
+        terminated_pid = attempts[0]
+
+        # No persisted effect and the gate is free.
+        after = _profile(graph, owner_session_factory)
+        assert (after.title, after.concurrency_version) == (
+            before.title,
+            before.concurrency_version,
+        )
+        assert _gate_available(owner_engine)
+        with owner_session_factory.begin() as owner:
+            assert not owner.execute(
+                text("SELECT count(*) FROM pg_stat_activity WHERE pid = :pid"),
+                {"pid": terminated_pid},
+            ).scalar_one()
+
+        # The single pooled slot is usable again: a fresh command on a new backend succeeds.
+        with CommandBoundary(factory, LIMITS, operation="test.after_timeout").transaction() as (
+            session
+        ):
+            pid = session.execute(text("SELECT pg_backend_pid()")).scalar_one()
+            assert holds_installation_gate(session)
+            updated = _update_profile(lambda: _joined(session), graph, before, "After timeout")
+        assert pid != terminated_pid
+        assert updated.concurrency_version == before.concurrency_version + 1
+        assert _profile(graph, owner_session_factory).title == "After timeout"
+    finally:
+        engine.dispose()
+
+
+# --- Retry contract for standalone and nested writers (ADR 0029 §10 D8.4) -----------------
+
+
+def test_standalone_service_write_is_single_attempt_and_retryable_as_a_whole_command(
+    graph: RuntimeGraph,
+    runtime_session_factory: sessionmaker[Session],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    before = _profile(graph, runtime_session_factory)
+    attempts = _inject_rollbacks(monkeypatch, SQLProfileRepository, "get", failures=2)
+    service = ProfileService(runtime_session_factory.begin)
+
+    # A direct call is one attempt: the known rollback is reported, never retried inside.
+    with pytest.raises(RetryableCommandRollback) as raised:
+        _update_profile(runtime_session_factory.begin, graph, before, "Direct")
+    assert raised.value.sqlstate == "40001"
+    assert len(attempts) == 1
+
+    # Wrapped by the caller, the whole call is retried with the original token.
+    updated = run_command(
+        lambda: service.update(graph.tenant_id, before.id, before.concurrency_version,
+                               "Wrapped", None, "d", list(before.imports)),
+        limits=LIMITS,
+        name="test.standalone_retry",
+    )  # fmt: skip
+    # Transactions: the failed direct call, one failed wrapped attempt, one successful attempt
+    # (the service may read the profile more than once inside one transaction).
+    assert len({attempt["xid"] for attempt in attempts}) == 3
+    assert all(attempt["gated"] for attempt in attempts)
+    assert updated.concurrency_version == before.concurrency_version + 1
+    assert _profile(graph, runtime_session_factory).title == "Wrapped"
+
+
+def test_raw_factory_unit_of_work_is_single_attempt_and_retryable_as_a_whole_command(
+    graph: RuntimeGraph,
+    runtime_session_factory: sessionmaker[Session],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.application.catalog_import import CatalogImportService
+
+    attempts = _inject_rollbacks(monkeypatch, SQLCatalogRevisionRepository, "add", failures=2)
+    importer = CatalogImportService(lambda: SQLAlchemyUnitOfWork(runtime_session_factory))
+    content = SAMPLE_CATALOG.read_bytes()
+    name = f"uow-{uuid4()}"
+
+    with pytest.raises(RetryableCommandRollback):
+        importer.import_catalog(graph.tenant_id, content,
+                                metadata=CatalogImportMetadata(catalog_name=name))  # fmt: skip
+    assert len(attempts) == 1
+
+    result = run_command(
+        lambda: importer.import_catalog(
+            graph.tenant_id, content, metadata=CatalogImportMetadata(catalog_name=name)
+        ),
+        limits=LIMITS,
+        name="test.uow_retry",
+    )
+    assert len(attempts) == 3
+    assert len({attempt["xid"] for attempt in attempts}) == 3
+    assert all(attempt["gated"] for attempt in attempts)
+    with snapshot_read_transaction(runtime_session_factory) as session:
+        catalogs = session.scalar(
+            select(func.count())
+            .select_from(CatalogRecord)
+            .where(CatalogRecord.tenant_id == graph.tenant_id, CatalogRecord.name == name)
+        )
+    assert result.created and catalogs == 1
+
+
+def test_nested_writers_never_retry_and_the_outer_command_retries_once_as_a_whole(
+    graph: RuntimeGraph,
+    runtime_session_factory: sessionmaker[Session],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    before = _profile(graph, runtime_session_factory)
+    attempts = _inject_rollbacks(monkeypatch, SQLProfileRepository, "get", failures=1)
+    outer: list[int] = []
+
+    def command():
+        with _boundary(runtime_session_factory).transaction() as session:
+            outer.append(session.execute(text("SELECT txid_current()")).scalar_one())
+            return _update_profile(lambda: _joined(session), graph, before, "Outer retry")
+
+    updated = run_command(command, limits=LIMITS, name="test.nested_no_retry")
+    # One nested call per outer attempt: the nested service did not retry on its own.
+    assert len(outer) == 2 and len(set(outer)) == 2
+    assert {attempt["xid"] for attempt in attempts} == set(outer)
+    assert updated.concurrency_version == before.concurrency_version + 1

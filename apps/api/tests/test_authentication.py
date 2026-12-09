@@ -128,13 +128,25 @@ def test_valid_access_token_is_accepted(oidc_server, signing_key) -> None:
 @pytest.mark.parametrize(
     "claim_overrides",
     [
-        {"exp": datetime.now(UTC) - timedelta(minutes=1)},
-        {"iss": "https://untrusted.example.test"},
-        {"aud": "another-api"},
-        {"nbf": datetime.now(UTC) + timedelta(minutes=1)},
-        {"sub": ""},
-        {"sub": "x" * 256},
-        {"typ": "ID"},
+        # Time-relative claims are computed when the test runs, not at collection time: a
+        # collection-time "nbf = now + 1 min" became valid once more than a minute passed
+        # before execution (intermittent failure in long full-suite runs).
+        lambda now: {"exp": now - timedelta(minutes=1)},
+        lambda now: {"iss": "https://untrusted.example.test"},
+        lambda now: {"aud": "another-api"},
+        lambda now: {"nbf": now + timedelta(minutes=1)},
+        lambda now: {"sub": ""},
+        lambda now: {"sub": "x" * 256},
+        lambda now: {"typ": "ID"},
+    ],
+    ids=[
+        "expired",
+        "issuer",
+        "audience",
+        "not-yet-valid",
+        "empty-subject",
+        "long-subject",
+        "id-token-type",
     ],
 )
 def test_invalid_access_token_claims_are_rejected(
@@ -144,7 +156,7 @@ def test_invalid_access_token_claims_are_rejected(
     validator = AccessTokenValidator(_settings(oidc_server.discovery_issuer))
     token = _token(
         signing_key,
-        _claims(oidc_server.discovery_issuer, **claim_overrides),
+        _claims(oidc_server.discovery_issuer, **claim_overrides(datetime.now(UTC))),
     )
 
     with pytest.raises(InvalidAccessToken):

@@ -22,7 +22,7 @@ from app.domain.catalogs.models import (
 from app.domain.errors import EntityNotFoundError
 from app.domain.organizations.models import Organization
 from app.domain.tenancy.models import Tenant
-from app.persistence.command_boundary import ensure_installation_gate
+from app.persistence.command_boundary import ensure_installation_gate, translate_command_error
 from app.persistence.models import (
     CatalogControlIndexRecord,
     CatalogGroupIndexRecord,
@@ -317,10 +317,14 @@ class SQLCatalogRevisionRepository:
 class SQLAlchemyUnitOfWork:
     """Gated unit of work for catalog/tenant writers.
 
-    With a ``session_factory`` the unit of work owns its transaction and takes the
-    installation gate as its first statement (direct trusted callers and seed sessions
-    joined to an outer gated connection). With ``session_scope`` (for example
-    :class:`CommandBoundary`) the scope owns isolation, gate, authorization and commit.
+    With ``session_scope`` (for example :class:`CommandBoundary`) the scope owns isolation,
+    gate, authorization, commit and retries. With a ``session_factory`` the unit of work
+    either inherits an outer gated transaction (seed sessions joined to a gated connection:
+    no commit of its own beyond the savepoint, no retry) or, on a fresh Engine-bound
+    transaction, runs as a *single-attempt standalone command* (see
+    :func:`ensure_installation_gate`): it flushes before COMMIT and translates known
+    rollbacks, timeouts and uncertain commits like the boundary, so that a caller may wrap
+    the whole call in :func:`run_command`. It never retries by itself.
     """
 
     def __init__(
@@ -335,6 +339,7 @@ class SQLAlchemyUnitOfWork:
         self._session_scope = session_scope
         self._scope: AbstractContextManager[Session] | None = None
         self._session: Session | None = None
+        self._standalone = False
 
     def __enter__(self) -> SQLAlchemyUnitOfWork:
         if self._session_scope is not None:
@@ -345,7 +350,9 @@ class SQLAlchemyUnitOfWork:
             self._session = self._session_factory()
             self._session.begin()
         try:
-            ensure_installation_gate(self._session)
+            self._standalone = ensure_installation_gate(
+                self._session, operation="unit_of_work.standalone"
+            )
         except BaseException as error:
             self.__exit__(type(error), error, error.__traceback__)
             raise
@@ -366,16 +373,31 @@ class SQLAlchemyUnitOfWork:
         if self._scope is not None:
             scope, self._scope, self._session = self._scope, None, None
             return bool(scope.__exit__(exception_type, exception, traceback))
+        standalone, self._standalone = self._standalone, False
+        committing = False
         try:
             if exception_type is None:
                 try:
+                    if standalone:
+                        self._session.flush()
+                        committing = True
                     self._session.commit()
-                except BaseException:
+                except BaseException as error:
                     self._session.rollback()
+                    if standalone:
+                        _raise_translated(error, committing=committing)
                     raise
             else:
                 self._session.rollback()
+                if standalone and exception is not None:
+                    _raise_translated(exception, committing=False)
         finally:
             self._session.close()
             self._session = None
         return False
+
+
+def _raise_translated(error: BaseException, *, committing: bool) -> None:
+    translated = translate_command_error(error, "unit_of_work.standalone", committing=committing)
+    if translated is not None:
+        raise translated from error
