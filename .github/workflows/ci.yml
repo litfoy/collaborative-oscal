@@ -39,6 +39,13 @@ jobs:
       TEST_DATABASE_OWNER_URL: postgresql+psycopg://oscal_owner:ci-only-owner-password@localhost:5432/collaborative_oscal_test
       TEST_DATABASE_RUNTIME_URL: postgresql+psycopg://oscal_runtime:ci-only-runtime-password@localhost:5432/collaborative_oscal_test
       TEST_DATABASE_PROVISIONER_URL: postgresql+psycopg://oscal_provisioner:ci-only-provisioner-password@localhost:5432/collaborative_oscal_test
+      # Superuser of the dedicated service cluster: cluster-level bootstrap and role/ACL
+      # contamination tests (verified disposable by the test harness before use).
+      DATABASE_ADMIN_URL: postgresql+psycopg://collaborative_oscal:ci-only-password@localhost:5432/collaborative_oscal_test
+      TEST_DATABASE_ADMIN_URL: postgresql+psycopg://collaborative_oscal:ci-only-password@localhost:5432/collaborative_oscal_test
+      OSCAL_OWNER_DB_PASSWORD: ci-only-owner-password
+      OSCAL_RUNTIME_DB_PASSWORD: ci-only-runtime-password
+      OSCAL_PROVISIONER_DB_PASSWORD: ci-only-provisioner-password
     services:
       postgres:
         image: postgres:17.11
@@ -67,11 +74,6 @@ jobs:
       - name: Bootstrap database roles (cluster-level, superuser)
         run: uv run python -m app.persistence.database_roles bootstrap-roles
         working-directory: apps/api
-        env:
-          DATABASE_ADMIN_URL: postgresql+psycopg://collaborative_oscal:ci-only-password@localhost:5432/collaborative_oscal_test
-          OSCAL_OWNER_DB_PASSWORD: ci-only-owner-password
-          OSCAL_RUNTIME_DB_PASSWORD: ci-only-runtime-password
-          OSCAL_PROVISIONER_DB_PASSWORD: ci-only-provisioner-password
       - run: uv run pytest -m integration --require-database-roles
         working-directory: apps/api
 

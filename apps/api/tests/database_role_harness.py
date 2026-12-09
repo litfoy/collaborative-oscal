@@ -13,12 +13,14 @@ from __future__ import annotations
 
 import os
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from typing import Any
 
-from sqlalchemy import Connection, Engine
+from sqlalchemy import Connection, Engine, create_engine
 from sqlalchemy.engine import make_url
+from sqlalchemy.pool import NullPool
 
 from app.persistence.database_roles import OWNER_ROLE, PROVISIONER_ROLE, RUNTIME_ROLE
 
@@ -32,10 +34,80 @@ MISSING_CONFIGURATION = (
     "Set TEST_DATABASE_OWNER_URL, TEST_DATABASE_RUNTIME_URL and "
     "TEST_DATABASE_PROVISIONER_URL to run separate-role PostgreSQL tests."
 )
+ADMIN_URL_VARIABLE = "TEST_DATABASE_ADMIN_URL"
+MISSING_ADMIN_CONFIGURATION = (
+    f"Set {ADMIN_URL_VARIABLE} (superuser of a dedicated, disposable test cluster) to run "
+    "cluster-level role bootstrap and privilege-contamination tests."
+)
+# Fixtures that require PostgreSQL; tests using them must carry the ``integration`` marker.
+DATABASE_FIXTURES = frozenset(
+    {"postgres_url", "db_engine", "database_role_urls", "owner_engine", "admin_url"}
+)
+# A disposable test cluster contains only the template/maintenance databases and the target.
+_CLUSTER_DATABASES = {"postgres", "template0", "template1"}
 
 
 class RoleHarnessConfigurationError(ValueError):
     pass
+
+
+def unmarked_database_tests(items: Iterable[Any]) -> list[str]:
+    """Node IDs of collected tests that use a PostgreSQL fixture without ``integration``."""
+    return sorted(
+        item.nodeid
+        for item in items
+        if DATABASE_FIXTURES.intersection(getattr(item, "fixturenames", ()))
+        and item.get_closest_marker("integration") is None
+    )
+
+
+def load_admin_url(role_urls: dict[str, str]) -> str | None:
+    """Return the validated superuser URL of the disposable cluster, or ``None`` if unset."""
+    url = os.environ.get(ADMIN_URL_VARIABLE, "")
+    if not url:
+        return None
+    parsed = make_url(url)
+    if parsed.get_backend_name() != "postgresql":
+        raise RoleHarnessConfigurationError(f"{ADMIN_URL_VARIABLE} must use PostgreSQL.")
+    if parsed.username in role_urls:
+        raise RoleHarnessConfigurationError(
+            f"{ADMIN_URL_VARIABLE} must use a separate administrative role."
+        )
+    if not same_database(url, role_urls[OWNER_ROLE]):
+        raise RoleHarnessConfigurationError(
+            f"{ADMIN_URL_VARIABLE} must target the same _test database as the role URLs."
+        )
+    return url
+
+
+def verify_disposable_cluster(admin_url: str) -> None:
+    """Refuse cluster-wide role tests unless the cluster looks dedicated and disposable.
+
+    The ``_test`` database name is necessary but not sufficient: role changes are
+    cluster-wide. The administrative connection must be a superuser and the cluster must
+    not contain any database other than the maintenance/template databases and the target.
+    """
+    engine = create_engine(admin_url, poolclass=NullPool, connect_args={"connect_timeout": 10})
+    try:
+        with engine.connect() as connection:
+            superuser = connection.exec_driver_sql(
+                "SELECT rolsuper FROM pg_roles WHERE rolname = current_user"
+            ).scalar_one()
+            others = sorted(
+                connection.exec_driver_sql(
+                    "SELECT datname FROM pg_database WHERE datname <> current_database()"
+                ).scalars()
+            )
+    finally:
+        engine.dispose()
+    if not superuser:
+        raise RoleHarnessConfigurationError(f"{ADMIN_URL_VARIABLE} must be a superuser.")
+    unexpected = [name for name in others if name not in _CLUSTER_DATABASES]
+    if unexpected:
+        raise RoleHarnessConfigurationError(
+            "Refusing cluster-level role tests: the cluster contains other databases "
+            f"{unexpected}; use a dedicated, disposable test cluster."
+        )
 
 
 def load_role_urls() -> dict[str, str] | None:

@@ -17,6 +17,8 @@ Behavior:
 - If TEST_DATABASE_URL is not set, integration tests are expected to be skipped.
 - If TEST_DATABASE_OWNER_URL, TEST_DATABASE_RUNTIME_URL and TEST_DATABASE_PROVISIONER_URL
   are set, separate-role database tests run and are required (--require-database-roles).
+  Cluster-level role tests additionally require TEST_DATABASE_ADMIN_URL (superuser of a
+  dedicated, disposable test cluster); in a required run its absence fails those tests.
 EOF
 }
 
@@ -79,6 +81,7 @@ if [[ -n "${TEST_DATABASE_OWNER_URL:-}${TEST_DATABASE_RUNTIME_URL:-}${TEST_DATAB
   export TEST_DATABASE_OWNER_URL="${TEST_DATABASE_OWNER_URL:-}"
   export TEST_DATABASE_RUNTIME_URL="${TEST_DATABASE_RUNTIME_URL:-}"
   export TEST_DATABASE_PROVISIONER_URL="${TEST_DATABASE_PROVISIONER_URL:-}"
+  export TEST_DATABASE_ADMIN_URL="${TEST_DATABASE_ADMIN_URL:-}"
   api_test_cmd="$api_test_cmd --require-database-roles"
 fi
 

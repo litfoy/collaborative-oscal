@@ -68,6 +68,7 @@ def test_demo_credential_and_oidc_fail_closed(monkeypatch) -> None:
     assert rejected.value.status_code == 401
 
 
+@pytest.mark.integration
 def test_demo_bootstrap_and_authorization(db_engine, monkeypatch) -> None:
     from app import cli
 
@@ -161,6 +162,7 @@ def test_bootstrap_disabled_in_keycloak_mode(monkeypatch) -> None:
         cli._bootstrap_demo()
 
 
+@pytest.mark.integration
 def test_demo_bootstrap_rolls_back_on_tenant_conflict(db_engine, monkeypatch) -> None:
     from app import cli
 

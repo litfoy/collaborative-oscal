@@ -245,14 +245,30 @@ export TEST_DATABASE_OWNER_URL=postgresql+psycopg://oscal_owner:owner-test-only-
 export TEST_DATABASE_RUNTIME_URL=postgresql+psycopg://oscal_runtime:runtime-test-only-002@$DB
 export TEST_DATABASE_PROVISIONER_URL=postgresql+psycopg://oscal_provisioner:provisioner-test-only-3@$DB
 export TEST_DATABASE_URL=$TEST_DATABASE_OWNER_URL   # transitional fixtures for existing tests
+# Cluster-level bootstrap and role/ACL contamination tests (superuser of THIS disposable cluster):
+export TEST_DATABASE_ADMIN_URL=postgresql+psycopg://postgres:admin-test-only@$DB
 uv run --locked pytest -ra --require-database-roles
 ```
 
 With role URLs configured, migrations always run as `oscal_owner` and privileges are
-applied before any test. `--require-database-roles` turns missing role configuration
-into failures instead of skips; use it for every acceptance run. Existing integration
-tests still use the single transitional `TEST_DATABASE_URL` credential; only the
-`database_roles` tests provide runtime-role evidence.
+applied before any test. `--require-database-roles` turns missing role or admin
+configuration into failures instead of skips; use it for every acceptance run.
+
+The role tests change **cluster-wide** state (they create contaminating roles,
+memberships, role settings and ACLs, then restore and re-verify the contract). Use a
+dedicated, disposable cluster such as the container above — never a shared, demo or
+long-lived cluster. The harness refuses `TEST_DATABASE_ADMIN_URL` unless it is a superuser
+other than the application roles, targets the same `_test` database as the role URLs, and
+the cluster contains no database other than `postgres`, `template0`, `template1` and the
+target. A `_test` database name alone is not considered sufficient.
+
+Tests that use a PostgreSQL fixture must carry `@pytest.mark.integration`; collection fails
+otherwise, so `pytest -m integration` in CI cannot silently miss database tests.
+Most existing integration tests still use the transitional `TEST_DATABASE_URL` fixtures;
+in separate-role mode those fixtures are verified to run as `oscal_owner`. Runtime-role
+evidence comes from the `database_roles` tests, including
+`test_database_roles_runtime_workflows.py`. Role passwords are stored as client-computed
+SCRAM-SHA-256 verifiers; bootstrap never sends them in plaintext.
 
 Run frontend lint and type checking from the repository root:
 

@@ -61,6 +61,7 @@ def catalog_count(connection, tenant_id):
     )
 
 
+@pytest.mark.integration
 def test_seed_is_idempotent_and_does_not_restore_removed_catalog(seed_context):
     connection, tenant_id = seed_context
     assert seed.seed_catalog(connection, CATALOG)
@@ -87,6 +88,7 @@ def test_seed_is_idempotent_and_does_not_restore_removed_catalog(seed_context):
     assert catalog_count(connection, tenant_id) == 0
 
 
+@pytest.mark.integration
 def test_failed_seed_rolls_back_catalog_and_marker(seed_context, monkeypatch):
     connection, tenant_id = seed_context
     original = seed.CatalogImportService.import_catalog
