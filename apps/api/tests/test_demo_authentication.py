@@ -21,9 +21,24 @@ from app.authentication.demo import (
 from app.config import Settings
 from app.domain.identity.models import Permission
 from app.main import app
+from app.persistence.command_boundary import (
+    CommandLimits,
+    acquire_installation_gate,
+    configure_command_transaction,
+)
 from app.persistence.models import TenantMembershipRecord, TenantRecord, UserIdentityRecord
 
 SECRET = "0123456789abcdef" * 4
+
+
+def _open_gated_test_command(connection) -> None:
+    """The rolled-back harness transaction is itself a gated command (ADR 0029 29.1b).
+
+    Commands joined to a caller transaction are accepted only if that transaction holds
+    the installation gate; the boundary never gates a caller transaction late."""
+    limits = CommandLimits.batch(Settings(_env_file=None))
+    configure_command_transaction(connection, limits)
+    acquire_installation_gate(connection, limits, operation="test.demo_bootstrap")
 
 
 def demo_settings() -> Settings:
@@ -74,6 +89,7 @@ def test_demo_bootstrap_and_authorization(db_engine, monkeypatch) -> None:
 
     with db_engine.connect() as connection:
         transaction = connection.begin()
+        _open_gated_test_command(connection)
         factory = sessionmaker(
             bind=connection, expire_on_commit=False, join_transaction_mode="create_savepoint"
         )
@@ -168,6 +184,7 @@ def test_demo_bootstrap_rolls_back_on_tenant_conflict(db_engine, monkeypatch) ->
 
     with db_engine.connect() as connection:
         transaction = connection.begin()
+        _open_gated_test_command(connection)
         factory = sessionmaker(
             bind=connection, expire_on_commit=False, join_transaction_mode="create_savepoint"
         )

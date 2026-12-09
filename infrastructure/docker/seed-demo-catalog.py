@@ -13,9 +13,11 @@ from app.application.catalog_import import CatalogImportMetadata, CatalogImportS
 from app.authentication.demo import DEMO_TENANT_ID
 from app.config import get_settings
 from app.persistence.command_boundary import (
+    CommandBoundary,
     CommandLimits,
-    acquire_installation_gate,
-    configure_command_transaction,
+    UnsupportedTransactionContext,
+    connection_holds_installation_gate,
+    run_command,
 )
 from app.persistence.models import CatalogRevisionRecord
 from app.persistence.repositories import SQLAlchemyUnitOfWork
@@ -26,17 +28,23 @@ SEED_NAME = "nist-sp-800-53-rev5"
 SOURCE_URI = "https://github.com/usnistgov/oscal-content/releases/tag/v1.5.0"
 
 
-def seed_catalog(connection: Connection, catalog_path: Path) -> bool:
-    """Import the bundled catalog once, inside the caller's gated transaction.
+def seed_catalog(
+    connection: Connection, catalog_path: Path, *, content: bytes | None = None
+) -> bool:
+    """Import the bundled catalog once, inside the caller's gated command transaction.
 
-    Uses the shared installation gate (ADR 0029 10); the former secondary seed key is gone.
-    Taking the gate here is a no-op wait when the transaction owner already holds it (the
-    advisory lock is re-entrant for the owning backend).
+    Uses the shared installation gate (ADR 0029 §10); the former secondary seed key is gone.
+    The caller must already hold the gate on ``connection`` (see :func:`main`); an ungated
+    connection is rejected rather than gated late. ``content`` lets the caller read the file
+    before the gated transaction starts.
     """
     if get_settings().auth_mode != "demo":
         raise RuntimeError("Demo catalog seeding requires AUTH_MODE=demo.")
 
-    acquire_installation_gate(connection, operation="seed.compose_catalog")
+    if not connection_holds_installation_gate(connection):
+        raise UnsupportedTransactionContext(
+            "The Compose catalog seed must run inside a gated command transaction."
+        )
     # Schema creation by the seed is transitional and deferred to Package 2 (Compose jobs).
     connection.execute(
         text("CREATE TABLE IF NOT EXISTS compose_demo_seeds (name TEXT PRIMARY KEY)")
@@ -53,7 +61,8 @@ def seed_catalog(connection: Connection, catalog_path: Path) -> bool:
         )
     ).first()
     if not existing:
-        content = catalog_path.read_bytes()
+        if content is None:
+            content = catalog_path.read_bytes()
         if UUID(json.loads(content)["catalog"]["uuid"]) != CATALOG_UUID:
             raise ValueError("The bundled NIST catalog has an unexpected document UUID.")
         factory = sessionmaker(bind=connection, join_transaction_mode="create_savepoint")
@@ -73,16 +82,29 @@ def seed_catalog(connection: Connection, catalog_path: Path) -> bool:
     return not bool(existing)
 
 
+def seed_once(boundary: CommandBoundary, content: bytes) -> bool:
+    """One whole-command attempt: fresh session, bounded gate, seed, commit (or rollback)."""
+    with boundary.transaction() as session:
+        return seed_catalog(session.connection(), CATALOG_PATH, content=content)
+
+
 def main() -> None:
     settings = get_settings()
+    if settings.auth_mode != "demo":
+        raise RuntimeError("Demo catalog seeding requires AUTH_MODE=demo.")
+    # External I/O happens before the gated transaction; every attempt reuses these bytes.
+    content = CATALOG_PATH.read_bytes()
     limits = CommandLimits.batch(settings)
     engine = create_engine(settings.get_database_url(), pool_pre_ping=True)
     try:
-        with engine.connect().execution_options(isolation_level="READ COMMITTED") as connection:
-            with connection.begin():
-                configure_command_transaction(connection, limits)
-                acquire_installation_gate(connection, limits, operation="seed.compose_catalog")
-                created = seed_catalog(connection, CATALOG_PATH)
+        boundary = CommandBoundary(
+            sessionmaker(bind=engine, expire_on_commit=False),
+            limits,
+            operation="seed.compose_catalog",
+        )
+        created = run_command(
+            lambda: seed_once(boundary, content), limits=limits, name="seed.compose_catalog"
+        )
     finally:
         engine.dispose()
     print("Demo NIST catalog imported." if created else "Demo NIST catalog seed already applied.")

@@ -32,6 +32,7 @@ from app.persistence.models import (
     AssessmentPlanRecord,
     CatalogControlIndexRecord,
 )
+from tests.concurrency_harness import other_backend_pid, record_backend_pid
 
 pytestmark = pytest.mark.integration
 FIXTURE_PATH = Path(__file__).parent / "fixtures" / "oscal_catalog.json"
@@ -661,7 +662,7 @@ def test_assessment_plan_update_rejects_stale_token_under_concurrent_transaction
     def _attempt_update(title: str, worker: str) -> str:
         with session_factory.begin() as thread_session:
             with state_lock:
-                backend_pids[worker] = _backend_pid(thread_session)
+                record_backend_pid(thread_session, backend_pids, worker)
             concurrent_service = AssessmentPlanService(lambda: _bound_scope(thread_session))
             release.wait(timeout=5)
             concurrent_service.update_plan(
@@ -695,7 +696,7 @@ def test_assessment_plan_update_rejects_stale_token_under_concurrent_transaction
             assert winner_holding_lock.wait(timeout=5)
             winner = winner_pid["value"]
             assert winner is not None
-            blocked = next(pid for pid in backend_pids.values() if pid != winner)
+            blocked = other_backend_pid(backend_pids, winner)
             _assert_blocked_by(
                 session_factory,
                 blocked_pid=blocked,
@@ -785,7 +786,7 @@ def test_assessment_plan_publish_rejects_stale_token_under_concurrent_transactio
     def _attempt_publish(worker: str) -> dict[str, object]:
         with session_factory.begin() as thread_session:
             with state_lock:
-                backend_pids[worker] = _backend_pid(thread_session)
+                record_backend_pid(thread_session, backend_pids, worker)
             concurrent_service = AssessmentPlanService(lambda: _bound_scope(thread_session))
             release.wait(timeout=5)
             return concurrent_service.create_version(
@@ -805,7 +806,7 @@ def test_assessment_plan_publish_rejects_stale_token_under_concurrent_transactio
             assert winner_holding_lock.wait(timeout=5)
             winner = winner_pid["value"]
             assert winner is not None
-            blocked = next(pid for pid in backend_pids.values() if pid != winner)
+            blocked = other_backend_pid(backend_pids, winner)
             _assert_blocked_by(
                 session_factory,
                 blocked_pid=blocked,

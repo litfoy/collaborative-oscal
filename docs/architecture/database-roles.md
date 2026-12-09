@@ -1,9 +1,10 @@
-# PostgreSQL database roles (ADR 0029 §8, milestone 29.1a)
+# PostgreSQL database roles (ADR 0029 §8, milestones 29.1a and 29.1b)
 
 Status: foundation implemented for development and tests. **Not activated** for Compose or any
-installation. This milestone does not implement resource grants, actor context, the
-installation gate, the participation journal or personal SoD, and makes no claim that the
-ADR 0029 security architecture is complete.
+installation. Milestone 29.1b added the installation write gate and the command transaction
+boundary (see [command-transactions.md](command-transactions.md)) and removed the transitional
+lock-only privileges. Resource grants, actor context, the participation journal and personal
+SoD are not implemented; no claim is made that the ADR 0029 security architecture is complete.
 
 ## Roles
 
@@ -95,8 +96,20 @@ No privilege is granted WITH GRANT OPTION. TRUNCATE, REFERENCES, TRIGGER and MAI
 never granted. **No table-wide UPDATE is granted**; runtime UPDATE is column-level only, and
 every column of an UPDATE-capable table is explicitly classified as updatable or protected
 (identity, tenant/organization scope, references and pins, creator, creation time,
-provenance). There are no SECURITY DEFINER functions; any future one must set a fixed
-`search_path` ending in `pg_temp` (enforced by test).
+provenance).
+
+**SECURITY DEFINER functions (29.1b).** Exactly the five revision-lock trigger functions
+`lock_profile_import_revision`, `lock_implementation_revision`,
+`lock_mapping_member_revision`, `lock_component_definition_source_revision` and
+`lock_system_security_plan_revision` are `SECURITY DEFINER`, owned by `oscal_owner`, with the
+fixed `search_path = public, pg_temp` (migration `b7e3d9a1c5f2`). They lock the referenced
+`catalog_revisions` row `FOR UPDATE` with owner rights, so a runtime INSERT that references a
+revision still serializes against concurrent revision changes (including writers that do
+not take the gate) while the runtime role needs no UPDATE privilege on `catalog_revisions`.
+Their bodies are unchanged; nobody (not `PUBLIC`, runtime or provisioner) has EXECUTE — they
+run only as triggers. Requirements for these and any future definer function: owned by
+`oscal_owner`, fixed `search_path` ending in `pg_temp` and no EXECUTE grant (enforced by
+`tests/test_database_roles_hardening.py`); no dynamic SQL built from row data (review rule).
 
 | Table | Runtime | Provisioner |
 |---|---|---|
@@ -104,7 +117,7 @@ provenance). There are no SECURITY DEFINER functions; any future one must set a 
 | `tenants`, `tenant_memberships`, `organizations` | SELECT | none |
 | `user_identities` | SELECT; INSERT(id, issuer, subject, display_name, email, created_at, updated_at); UPDATE(display_name, email, updated_at) | none |
 | `demo_seed_runs` | SELECT, INSERT | none |
-| `catalogs`, `catalog_revisions` | SELECT, INSERT; **transitional, lock-only** UPDATE(updated_at) | none |
+| `catalogs`, `catalog_revisions` | SELECT, INSERT (no UPDATE; cannot be row-locked by runtime — 29.1b) | none |
 | `catalog_group_indexes`, `catalog_control_indexes` | SELECT, INSERT | none |
 | `profiles` | SELECT, INSERT; UPDATE(title, document, updated_at, concurrency_version) | none |
 | `profile_imports` | SELECT, INSERT; UPDATE(position, active) | none |
@@ -116,7 +129,7 @@ provenance). There are no SECURITY DEFINER functions; any future one must set a 
 | `assessment_plans` | SELECT, INSERT; UPDATE(title, description, working_data, updated_by, updated_at, concurrency_version) | none |
 | `assessment_results` | SELECT, INSERT; UPDATE(title, description, working_data, updated_by, updated_at, concurrency_version); source provenance, plan/SSP pins protected | none |
 | `mapping_members`, `implementation_responsibilities`, `component_definition_components`, `component_definition_sources` | SELECT, INSERT, DELETE | none |
-| `system_security_plan_implementations` | SELECT, INSERT, DELETE; **transitional, lock-only** UPDATE(created_at) | none |
+| `system_security_plan_implementations` | SELECT, INSERT, DELETE (no UPDATE; cannot be row-locked by runtime — 29.1b) | none |
 | `system_security_plan_versions`, `assessment_plan_versions`, `assessment_result_versions`, `component_definition_snapshots` | SELECT, INSERT (no UPDATE/DELETE, cannot be row-locked; immutability triggers unchanged) | none |
 
 ¹ The current SSP association binds an implementation to a system/component by updating
@@ -133,24 +146,28 @@ column and of an independently hard-coded list of critical columns, and
 Mappings, Component Definitions, Implementations, Systems/Components, SSP association and
 publication, AP/AR incl. native AR import) entirely through the runtime credential.
 
-## Remaining privilege dependencies (not resolved in 29.1a)
+## Resolved in 29.1b
+
+- The transitional lock-only UPDATE privileges (`catalogs.updated_at`,
+  `catalog_revisions.updated_at`, `system_security_plan_implementations.created_at`) are
+  removed (TB-ADR29-02). The application no longer row-locks these tables: cooperating writers
+  are serialized by the installation gate, revision references are protected by the
+  owner-rights revision-lock triggers above, SSP associations are serialized by the gate and
+  the locked SSP row, and validation/Compliance Explorer reads are lock-free snapshot reads.
+  Runtime `FOR UPDATE`/`FOR NO KEY UPDATE`/`FOR SHARE`/`FOR KEY SHARE` on these tables is
+  denied (42501, asserted by test).
+- The Compose seed's secondary advisory key `5506136920904621` is removed; the seed runs as one
+  gated batch command on the single installation gate key.
+
+## Remaining privilege dependencies
 
 | Dependency | Evidence | Assigned to |
 |---|---|---|
-| Lock-only UPDATE columns on `catalogs`, `catalog_revisions`, `system_security_plan_implementations` (PostgreSQL requires UPDATE on a column for any `FOR UPDATE`/`FOR SHARE`). Runtime never updates these rows; draft rows' lock column remains writable. | `with_for_update` in services; `lock_*_revision` triggers | 29.1b (gate replaces locks; remove or narrow) |
-| Administrative CLI commands (`create-tenant`, `bootstrap-admin`, `bootstrap-demo`) use the application `DATABASE_URL`; under separated credentials they fail closed (runtime has no tenant/membership INSERT). | `app/cli.py` | Package 2 (separate administrative job/credential) |
-| `infrastructure/docker/seed-demo-catalog.py` creates `compose_demo_seeds` at runtime (needs schema CREATE) and uses a second advisory key. | script | Package 2 (Compose jobs) / 29.1b (single gate key) |
+| Administrative CLI commands (`create-tenant`, `bootstrap-admin`, `bootstrap-demo`) use the application `DATABASE_URL`; under separated credentials they fail closed (runtime has no tenant/membership INSERT). They run as gated batch commands with bounded retries (29.1b). | `app/cli.py` | Package 2 (separate administrative job/credential) |
+| `infrastructure/docker/seed-demo-catalog.py` creates `compose_demo_seeds` at runtime (needs schema CREATE, i.e. the owner/superuser credential). It now runs as one gated batch command (29.1b). | script | Package 2 (Compose jobs) |
 | Compose still connects API, seeds and migrations as the cluster superuser (`POSTGRES_USER`); no role bootstrap; shared credential volume. | `compose.yaml` | Package 2 activation; §13 cut-over |
 | Ownership transfer of existing installations (`REASSIGN`/per-object), old credential withdrawal. | — | Package 2/5 (§13 rehearsal) |
 | Runtime can change its own password (standard PostgreSQL behaviour). | — | Operational control; documented |
 | Verification that bootstrap targets the intended installation database (beyond `_test` naming in tests and DB ownership in the contract). No authoritative expected-database source exists yet. | — | Package 2 activation |
 | Role changes after a pooled connection was validated are only detected on new connections (checkout re-checks identity only). | `create_role_engine` | Operational: restart after role changes |
-| Most existing integration tests still use the transitional `TEST_DATABASE_URL` fixtures; in separate-role mode these are verified to run as `oscal_owner`, so they are owner evidence only. Runtime evidence comes from the `database_roles` tests and the runtime workflow tests. | `conftest.py` | 29.1b/29.1c test migration to owner fixtures + runtime business sessions |
-
-
-
-
-
-
-
-
+| Most existing integration tests still use the transitional `TEST_DATABASE_URL` fixtures; in separate-role mode these are verified to run as `oscal_owner`, so they are owner evidence only. Runtime evidence comes from the `database_roles` tests, the runtime workflow tests and the 29.1b command-boundary tests (`test_command_boundary.py`, `test_command_contract_hardening.py`). | `conftest.py` | 29.1c and later milestones (TB-ADR29-06, partially addressed in 29.1b) |

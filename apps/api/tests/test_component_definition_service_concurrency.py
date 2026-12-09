@@ -22,6 +22,7 @@ from app.application.component_definitions import (
 )
 from app.persistence.identity import SQLIdentityRepository, SQLMembershipRepository
 from app.persistence.models import ComponentDefinitionSourceRecord
+from tests.concurrency_harness import other_backend_pid, record_backend_pid
 
 pytestmark = pytest.mark.integration
 FIXTURE_PATH = Path(__file__).parent / "fixtures" / "oscal_catalog.json"
@@ -184,7 +185,7 @@ def test_component_definition_update_uses_pg_blocking_pids_and_rejects_stale_tok
     def _attempt(worker: str):
         with session_factory.begin() as thread_session:
             with state_lock:
-                backend_pids[worker] = _backend_pid(thread_session)
+                record_backend_pid(thread_session, backend_pids, worker)
             concurrent_service = ComponentDefinitionService(lambda: _bound_scope(thread_session))
             release.wait(timeout=5)
             return concurrent_service.update(
@@ -221,7 +222,7 @@ def test_component_definition_update_uses_pg_blocking_pids_and_rejects_stale_tok
             winner_worker["value"] = next(
                 name for name, pid in backend_pids.items() if pid == winner
             )
-            blocked = next(pid for pid in backend_pids.values() if pid != winner)
+            blocked = other_backend_pid(backend_pids, winner)
             _assert_blocked_by(session_factory, blocked_pid=blocked, blocker_pid=winner)
         finally:
             gate_release.set()

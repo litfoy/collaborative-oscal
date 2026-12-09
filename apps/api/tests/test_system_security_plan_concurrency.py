@@ -38,6 +38,7 @@ from app.persistence.models import (
     SystemSecurityPlanImplementationRecord,
     SystemSecurityPlanRecord,
 )
+from tests.concurrency_harness import other_backend_pid, record_backend_pid
 
 pytestmark = pytest.mark.integration
 FIXTURE_PATH = Path(__file__).parent / "fixtures" / "oscal_catalog.json"
@@ -418,7 +419,7 @@ def test_ssp_publish_rejects_stale_token_under_concurrent_transactions(
     def _attempt_publish(worker: str) -> dict[str, object]:
         with session_factory.begin() as thread_session:
             with state_lock:
-                backend_pids[worker] = _backend_pid(thread_session)
+                record_backend_pid(thread_session, backend_pids, worker)
             concurrent_service = SystemSecurityPlanService(lambda: _bound_scope(thread_session))
             release.wait(timeout=5)
             return concurrent_service.create_version(
@@ -435,7 +436,7 @@ def test_ssp_publish_rejects_stale_token_under_concurrent_transactions(
             assert winner_holding_lock.wait(timeout=5)
             winner = winner_pid["value"]
             assert winner is not None
-            blocked = next(pid for pid in backend_pids.values() if pid != winner)
+            blocked = other_backend_pid(backend_pids, winner)
             _assert_blocked_by(
                 session_factory,
                 blocked_pid=blocked,
@@ -660,7 +661,7 @@ def test_implementation_update_contention_has_single_winner_and_persisted_state(
     def _attempt(worker: str, description: str):
         with session_factory.begin() as thread_session:
             with state_lock:
-                backend_pids[worker] = _backend_pid(thread_session)
+                record_backend_pid(thread_session, backend_pids, worker)
             concurrent_service = ImplementationService(lambda: _bound_scope(thread_session))
             release.wait(timeout=5)
             return concurrent_service.update(
@@ -688,7 +689,7 @@ def test_implementation_update_contention_has_single_winner_and_persisted_state(
             assert winner_holding_lock.wait(timeout=5)
             winner = winner_pid["value"]
             assert winner is not None
-            blocked = next(pid for pid in backend_pids.values() if pid != winner)
+            blocked = other_backend_pid(backend_pids, winner)
             _assert_blocked_by(session_factory, blocked_pid=blocked, blocker_pid=winner)
         finally:
             gate_release.set()
@@ -739,7 +740,7 @@ def test_implementation_update_and_association_contention_preserves_winner_state
     def _update_worker() -> str:
         with session_factory.begin() as thread_session:
             with state_lock:
-                backend_pids["update"] = _backend_pid(thread_session)
+                record_backend_pid(thread_session, backend_pids, "update")
             service = ImplementationService(lambda: _bound_scope(thread_session))
             result = service.update(
                 context["tenant_id"],
@@ -760,7 +761,7 @@ def test_implementation_update_and_association_contention_preserves_winner_state
     def _associate_worker() -> dict[str, object]:
         with session_factory.begin() as thread_session:
             with state_lock:
-                backend_pids["associate"] = _backend_pid(thread_session)
+                record_backend_pid(thread_session, backend_pids, "associate")
             service = SystemSecurityPlanService(lambda: _bound_scope(thread_session))
             return service.associate_implementation(
                 context["tenant_id"],
@@ -1172,7 +1173,7 @@ def test_validation_is_a_non_locking_read_that_does_not_wait_for_association(
 
     def _associate() -> dict[str, object]:
         with session_factory.begin() as thread_session:
-            backend_pids["associate"] = _backend_pid(thread_session)
+            record_backend_pid(thread_session, backend_pids, "associate")
             threaded_service = SystemSecurityPlanService(lambda: _bound_scope(thread_session))
             return threaded_service.associate_implementation(
                 context["tenant_id"],
@@ -1186,7 +1187,7 @@ def test_validation_is_a_non_locking_read_that_does_not_wait_for_association(
 
     def _validate() -> dict[str, object]:
         with session_factory.begin() as thread_session:
-            backend_pids["validate"] = _backend_pid(thread_session)
+            record_backend_pid(thread_session, backend_pids, "validate")
             threaded_service = SystemSecurityPlanService(lambda: _bound_scope(thread_session))
             return threaded_service.validate_plan(context["tenant_id"], plan["id"])
 

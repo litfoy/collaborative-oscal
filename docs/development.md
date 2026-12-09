@@ -199,7 +199,14 @@ uv run ruff check .
 
 PostgreSQL integration tests require a dedicated PostgreSQL database whose name ends
 with `_test`; they never use SQLite. Prefer an isolated, disposable PostgreSQL
-instance, separate from the demo database and its volumes:
+instance, separate from the demo database and its volumes.
+
+Application writes run as gated command transactions (ADR 0029 milestone 29.1b; see
+`docs/architecture/command-transactions.md`). Direct service calls in tests must start on a
+fresh transaction (for example `ServiceClass(session_factory.begin)`); a service write on a
+transaction that already executed SQL, or joined to a caller connection that does not hold
+the installation gate, is rejected with `UnsupportedTransactionContext`. The command bounds
+are configurable through `COMMAND_*` and `BATCH_COMMAND_*` environment variables.
 
 ```sh
 docker run --rm --name collaborative-oscal-integration-test \

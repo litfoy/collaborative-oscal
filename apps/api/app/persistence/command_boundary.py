@@ -25,12 +25,24 @@ transaction framework.
   (PostgreSQL rejects ``FOR UPDATE``/``FOR SHARE`` in read-only transactions) and see one
   consistent snapshot across their queries.
 
-Nested application services participate through :func:`ensure_installation_gate`. On a
-Session already gated by the boundary it is a no-op; on any other Session (direct service
-use, seed sessions joined to an outer gated connection via savepoints) it takes the gate on
-that same connection. The lock is re-entrant for the owning backend, so a nested call can
-never deadlock against its outer command, and a savepoint rollback cannot release a gate
-that the outer transaction already holds.
+Application services participate through :func:`gated_session` /
+:func:`ensure_installation_gate`, which accept exactly three transaction contexts:
+
+1. **Nested, boundary Session.** The Session's transaction was gated by a
+   :class:`CommandBoundary`: the service inherits it (no new connection, no commit, no
+   second gate statement).
+2. **Nested, joined Session.** The Session is bound to a caller-owned Connection whose
+   current transaction already holds the gate (seed savepoint scopes inside a gated
+   command): the service inherits it the same way.
+3. **Standalone.** A fresh Engine-bound Session whose transaction has not acquired a
+   connection yet: the call is run as a command on that transaction (READ COMMITTED,
+   interactive bounds, gate as the first statement, flush before the scope commits,
+   command error translation). The session scope remains the single transaction owner.
+
+Every other context (a transaction that already executed SQL or holds pending changes, or a
+caller Connection without the gate) is rejected with :class:`UnsupportedTransactionContext`;
+it is never silently repaired. A savepoint rollback cannot release a gate that the outer
+transaction already holds.
 """
 
 from __future__ import annotations
@@ -43,9 +55,9 @@ from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import Connection, text
+from sqlalchemy import Connection, event, text
 from sqlalchemy.exc import DBAPIError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, SessionTransaction
 
 if TYPE_CHECKING:
     from app.config import Settings
@@ -67,6 +79,7 @@ RETRYABLE_SQLSTATES = frozenset({"40P01", "40001"})
 TIMEOUT_SQLSTATES = frozenset({"55P03", "57014", "25P04"})
 
 _GATE_MARK = "collaborative_oscal.installation_gate"
+_CONNECTED_MARK = "collaborative_oscal.transaction_connected"
 _COMMAND_ISOLATION = {"isolation_level": "READ COMMITTED"}
 _SNAPSHOT_READ = {"isolation_level": "REPEATABLE READ", "postgresql_readonly": True}
 _TRANSACTION_TIMEOUT_MIN_SERVER = (17,)
@@ -138,6 +151,14 @@ class CommandAuthorizationDenied(CommandError):
 
     def __init__(self) -> None:
         super().__init__("Tenant access denied.")
+
+
+class UnsupportedTransactionContext(RuntimeError):
+    """A write was attempted in a transaction context the command contract does not support.
+
+    Raised instead of silently repairing an already-used, ungated or caller-configured
+    transaction. This is a programming error, not a business outcome, and is never retried.
+    """
 
 
 # --- Limits -------------------------------------------------------------------------------
@@ -238,6 +259,7 @@ def acquire_installation_gate(
             raise InstallationGateTimeout(operation, waited) from error
         raise
     waited = (time.monotonic() - started) * 1000
+    _mark_connection_gated(connection)
     if limits is not None:
         connection.execute(
             text("SELECT set_config('lock_timeout', :lock_timeout, true)"),
@@ -248,8 +270,38 @@ def acquire_installation_gate(
     return waited
 
 
+def _mark_connection_gated(connection: Connection) -> None:
+    # Keyed to the root Transaction object: a pooled connection reused by a later
+    # transaction never inherits the mark.
+    connection.info[_GATE_MARK] = connection.get_transaction()
+
+
+def connection_holds_installation_gate(connection: Connection) -> bool:
+    """True if the gate was taken by this module in the Connection's current transaction."""
+    transaction = connection.get_transaction()
+    return transaction is not None and connection.info.get(_GATE_MARK) is transaction
+
+
 def _mark_gated(session: Session) -> None:
     session.info[_GATE_MARK] = session.get_transaction()
+
+
+def _clear_marks(session: Session) -> None:
+    session.info.pop(_GATE_MARK, None)
+    session.info.pop(_CONNECTED_MARK, None)
+
+
+@event.listens_for(Session, "after_begin")
+def _record_transaction_connected(
+    session: Session, transaction: SessionTransaction, connection: Connection
+) -> None:
+    """Remember that the Session's current transaction has acquired a connection."""
+    session.info[_CONNECTED_MARK] = session.get_transaction()
+
+
+def _transaction_connected(session: Session) -> bool:
+    transaction = session.get_transaction()
+    return transaction is not None and session.info.get(_CONNECTED_MARK) is transaction
 
 
 def _joins_external_transaction(session: Session) -> bool:
@@ -263,33 +315,74 @@ def holds_installation_gate(session: Session) -> bool:
     return transaction is not None and session.info.get(_GATE_MARK) is transaction
 
 
-def ensure_installation_gate(session: Session) -> None:
-    """Participate in the installation gate at the start of an application write.
+def _standalone_limits() -> CommandLimits:
+    from app.config import get_settings
 
-    Must be called before the write performs any decision-relevant read, lock or DML.
+    return CommandLimits.interactive(get_settings())
+
+
+def ensure_installation_gate(session: Session, *, operation: str = "service.command") -> bool:
+    """Bring an application write into the command contract before any business SQL.
+
+    Returns ``True`` if this call started a *standalone* command on a fresh transaction
+    (the caller's session scope then owns commit/rollback of that command) and ``False``
+    if the write inherits an outer gated transaction. Raises
+    :class:`UnsupportedTransactionContext` for every other context; see the module docs.
     """
     if holds_installation_gate(session):
-        return
-    if session.new or session.dirty or session.deleted:
-        raise RuntimeError("The installation gate must be acquired before pending changes.")
+        return False
+    bind = session.get_bind()
+    if isinstance(bind, Connection):
+        if connection_holds_installation_gate(bind):
+            _mark_gated(session)
+            return False
+        raise UnsupportedTransactionContext(
+            "A write joined to a caller transaction requires that transaction to hold the "
+            "installation gate; open it through the command boundary."
+        )
+    if session.new or session.dirty or session.deleted or _transaction_connected(session):
+        raise UnsupportedTransactionContext(
+            "A standalone write must start on a fresh transaction; this transaction has "
+            "already executed SQL or holds pending changes."
+        )
+    limits = _standalone_limits()
+    connection = session.connection(execution_options=_COMMAND_ISOLATION)
     with session.no_autoflush:
-        session.execute(_GATE_STATEMENT)
+        configure_command_transaction(connection, limits)
+        acquire_installation_gate(connection, limits, operation=operation)
     _mark_gated(session)
+    return True
 
 
 @contextmanager
 def gated_session(
     session_scope: Callable[[], AbstractContextManager[Session]],
+    *,
+    operation: str = "service.command",
 ) -> Iterator[Session]:
-    """Open an application write scope and participate in the gate before any business SQL.
+    """Open an application write scope under the command contract.
 
-    Services use this for every write method. Inside a :class:`CommandBoundary` the gate is
-    already held and this adds nothing; for a direct or savepoint-joined Session it takes
-    the gate on the same connection first.
+    Nested in a gated transaction this adds nothing. For a standalone call it runs the
+    scope's fresh transaction as a command: bounded gate first, flush inside the scope, and
+    command error translation for timeouts, transient rollbacks and uncertain commits. It
+    never retries; callers that want bounded retries wrap the call in :func:`run_command`.
     """
-    with session_scope() as session:
-        ensure_installation_gate(session)
-        yield session
+    standalone = False
+    committing = False
+    try:
+        with session_scope() as session:
+            standalone = ensure_installation_gate(session, operation=operation)
+            yield session
+            if standalone:
+                session.flush()
+                committing = True
+    except BaseException as error:
+        if not standalone:
+            raise
+        translated = _translate(error, operation, committing=committing)
+        if translated is None:
+            raise
+        raise translated from error
 
 
 # --- Boundary -----------------------------------------------------------------------------
@@ -362,11 +455,17 @@ class CommandBoundary:
                 raise RuntimeError("A command must start with a fresh Session.")
             if _joins_external_transaction(session):
                 # A Session bound to a caller's Connection joins that caller's transaction
-                # (tests, operator scripts): the caller owns isolation and bounds; the
-                # boundary still takes the (re-entrant) gate before any business SQL.
-                connection = session.connection()
-                with session.no_autoflush:
-                    acquire_installation_gate(connection, operation=self.operation)
+                # (seed savepoint scopes, test harnesses). It is supported only if the
+                # caller already opened that transaction as a gated command; the boundary
+                # never repairs an ungated or caller-configured transaction.
+                bind = session.get_bind()
+                assert isinstance(bind, Connection)
+                if not connection_holds_installation_gate(bind):
+                    raise UnsupportedTransactionContext(
+                        "A command joined to a caller transaction requires that transaction "
+                        "to hold the installation gate."
+                    )
+                session.connection()
             else:
                 connection = session.connection(execution_options=_COMMAND_ISOLATION)
                 with session.no_autoflush:
@@ -387,7 +486,7 @@ class CommandBoundary:
                 raise
             raise translated from error
         finally:
-            session.info.pop(_GATE_MARK, None)
+            _clear_marks(session)
             session.close()
 
     def __call__(self) -> Any:

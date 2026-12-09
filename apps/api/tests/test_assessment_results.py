@@ -34,6 +34,7 @@ from app.domain.implementations import (
 from app.persistence import command_boundary
 from app.persistence.identity import SQLIdentityRepository, SQLMembershipRepository
 from app.persistence.models import AssessmentResultRecord, CatalogControlIndexRecord
+from tests.concurrency_harness import other_backend_pid, record_backend_pid
 
 pytestmark = pytest.mark.integration
 FIXTURE_PATH = Path(__file__).parent / "fixtures" / "oscal_catalog.json"
@@ -782,7 +783,7 @@ def test_assessment_result_version_creation_is_stable_under_concurrency(
     def create_version_once(worker: str) -> dict[str, object]:
         with session_factory.begin() as thread_session:
             with state_lock:
-                backend_pids[worker] = _backend_pid(thread_session)
+                record_backend_pid(thread_session, backend_pids, worker)
             concurrent_service = AssessmentResultService(lambda: _bound_scope(thread_session))
             release.wait(timeout=5)
             return _publish_result(
@@ -801,7 +802,7 @@ def test_assessment_result_version_creation_is_stable_under_concurrency(
             assert winner_holding_lock.wait(timeout=5)
             winner = winner_pid["value"]
             assert winner is not None
-            blocked = next(pid for pid in backend_pids.values() if pid != winner)
+            blocked = other_backend_pid(backend_pids, winner)
             _assert_blocked_by(
                 session_factory,
                 blocked_pid=blocked,
@@ -880,7 +881,7 @@ def test_assessment_result_update_rejects_stale_token_under_concurrent_transacti
     def _attempt_update(title: str, worker: str) -> str:
         with session_factory.begin() as thread_session:
             with state_lock:
-                backend_pids[worker] = _backend_pid(thread_session)
+                record_backend_pid(thread_session, backend_pids, worker)
             concurrent_service = AssessmentResultService(lambda: _bound_scope(thread_session))
             release.wait(timeout=5)
             concurrent_service.update_result(
@@ -910,7 +911,7 @@ def test_assessment_result_update_rejects_stale_token_under_concurrent_transacti
             assert winner_holding_lock.wait(timeout=5)
             winner = winner_pid["value"]
             assert winner is not None
-            blocked = next(pid for pid in backend_pids.values() if pid != winner)
+            blocked = other_backend_pid(backend_pids, winner)
             _assert_blocked_by(
                 session_factory,
                 blocked_pid=blocked,
@@ -1045,7 +1046,7 @@ def test_assessment_result_publish_rejects_stale_token_under_concurrent_transact
     def _attempt_publish(worker: str) -> dict[str, object]:
         with session_factory.begin() as thread_session:
             with state_lock:
-                backend_pids[worker] = _backend_pid(thread_session)
+                record_backend_pid(thread_session, backend_pids, worker)
             concurrent_service = AssessmentResultService(lambda: _bound_scope(thread_session))
             release.wait(timeout=5)
             return concurrent_service.create_version(
@@ -1062,7 +1063,7 @@ def test_assessment_result_publish_rejects_stale_token_under_concurrent_transact
             assert winner_holding_lock.wait(timeout=5)
             winner = winner_pid["value"]
             assert winner is not None
-            blocked = next(pid for pid in backend_pids.values() if pid != winner)
+            blocked = other_backend_pid(backend_pids, winner)
             _assert_blocked_by(
                 session_factory,
                 blocked_pid=blocked,
@@ -3663,10 +3664,10 @@ def test_assessment_result_import_is_concurrency_safe_for_duplicate_submissions(
     ungated = threading.local()
     original_ensure_gate = command_boundary.ensure_installation_gate
 
-    def _ensure_gate(session: Session) -> None:
+    def _ensure_gate(session: Session, **kwargs) -> bool:
         if getattr(ungated, "active", False):
-            return
-        original_ensure_gate(session)
+            return False
+        return original_ensure_gate(session, **kwargs)
 
     insert_flush_count = {"value": 0}
     unique_recovery_used = threading.Event()

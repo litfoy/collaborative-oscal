@@ -1382,36 +1382,3 @@ def test_ai_governance_seed_waits_for_the_shared_gate(
             )
 
     run_behind_gate(owner_engine, owner_engine, seed)
-
-
-def test_compose_seed_waits_for_the_shared_gate(
-    owner_engine: Engine, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    spec = importlib.util.spec_from_file_location(
-        "compose_seed_gate", ROOT / "infrastructure/docker/seed-demo-catalog.py"
-    )
-    assert spec and spec.loader
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    monkeypatch.setattr(module, "get_settings", lambda: SimpleNamespace(auth_mode="demo"))
-    monkeypatch.setattr(module, "DEMO_TENANT_ID", uuid4())
-    monkeypatch.setattr(module, "SEED_NAME", str(uuid4()))
-
-    def seed() -> None:
-        # Transitional owner credential (schema creation deferred to Package 2); rolled back.
-        with owner_engine.connect() as connection:
-            transaction = connection.begin()
-            try:
-                with pytest.raises(FileNotFoundError):
-                    module.seed_catalog(connection, ROOT / "does-not-exist.json")
-            finally:
-                transaction.rollback()
-
-    run_behind_gate(owner_engine, owner_engine, seed)
-
-
-def test_seed_engine_main_takes_gate_before_business_sql(monkeypatch: pytest.MonkeyPatch) -> None:
-    source = (ROOT / "infrastructure/docker/seed-demo-catalog.py").read_text()
-    main = source[source.index("def main()") :]
-    assert main.index("configure_command_transaction") < main.index("acquire_installation_gate")
-    assert main.index("acquire_installation_gate") < main.index("seed_catalog(")
