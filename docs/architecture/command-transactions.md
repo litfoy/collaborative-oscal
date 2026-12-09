@@ -1,8 +1,9 @@
-# Command transactions and the installation write gate (ADR 0029 §10, D7/D8, milestone 29.1b)
+# Command transactions and the installation write gate (ADR 0029 §10, D6/D7/D8, milestones 29.1b, 29.1c1)
 
 Status: implemented for development and tests; **not activated** as an installation
-architecture (Compose still uses the transitional single credential). No actor context,
-provenance journal, resource grants or personal SoD are implemented. ADR 0022 optimistic
+architecture (Compose still uses the transitional single credential). The actor-context
+foundation (29.1c1) exists but is not yet wired into production commands; no provenance
+journal, resource grants or personal SoD are implemented. ADR 0022 optimistic
 concurrency semantics are unchanged.
 
 Source of truth: `apps/api/app/persistence/command_boundary.py` (gate, boundary, retry),
@@ -94,6 +95,39 @@ ungated write (ADR 0029 §10); tenant listing and authorization reads are not wr
 `CommandTimeout` after one attempt, nothing persists, and the pool replaces the terminated
 connection (`test_command_contract_hardening.py`).
 
+## Actor context (ADR 0029 D6, milestone 29.1c1)
+
+Source of truth: `apps/api/app/persistence/actor_context.py`.
+
+- `ActorContext(actor_id, tenant_id, operation)` is a typed, immutable value: non-nil UUIDs and
+  an operation label matching `[a-z][a-z0-9_]*([.:][a-z][a-z0-9_]*)*` (max. 128 characters).
+- `CommandBoundary(..., actor_context=...)` is the single extension point. When given, the
+  context is set **after the gate and before authorization, autoflush, savepoints or business
+  SQL** with one parameterized statement:
+  `set_config('collaborative_oscal.actor_id'|'.tenant_id'|'.operation', :value, true)`.
+  Values are bound, never interpolated. Without a context the boundary behaves as in 29.1b
+  (optional foundation path); there is no fallback or default actor.
+- Establishment is rejected outside a gated transaction (`UnsupportedTransactionContext`),
+  twice in one transaction, or when foreign/partial settings already exist.
+  `require_actor_context` verifies the **actual PostgreSQL settings** against the established
+  context; missing (`NULL` or `''`), partial, malformed or diverging values raise.
+- Joined boundaries (seed savepoint scopes) inherit; a different actor or tenant is rejected
+  as substitution; a missing outer context is rejected.
+- `nested_operation(session, label)` flushes under the outer label, opens a savepoint, sets the
+  nested label inside it and restores the outer label after release; on savepoint rollback
+  PostgreSQL restores the outer value and the helper verifies it. The gate, connection and
+  outer transaction are unchanged.
+- Settings are transaction-local: commit, rollback, failure, timeout or invalidation discard
+  them; pooled connections never carry them into a later transaction (tested with a
+  one-connection pool). `run_command` retries open a new transaction, so the context is set
+  afresh on each attempt.
+
+Trust boundary: the context is an assertion by a trusted application writer. It is **not**
+proof of a token, a natural person, assurance, authorization, independence or coverage. Any
+code running as `oscal_runtime` can set these settings; enforcement that depends on them
+(29.1c2+) must combine them with the gate, privileges and database-side checks. No trigger
+reads the context in 29.1c1.
+
 ## Reads
 
 Pure reads use `read_scope` / `snapshot_read_transaction`: REPEATABLE READ, READ ONLY, no gate,
@@ -115,4 +149,12 @@ the application; the revision-lock triggers run as owner (`SECURITY DEFINER`, se
 - Most of the existing integration suite still runs on the owner credential (TB-ADR29-06).
 - Writers that do not use the application (arbitrary SQL) are not serialized by the gate;
   constraints, ACLs and triggers remain the integrity boundary.
+- Actor context is not wired into REST/CLI/seed commands and nothing consumes it yet
+  (29.1c2+/Package 2).
+- Residual 29.1b observation 1 (TB-ADR29-08): a DBAPI error raised while acquiring the gate or
+  setting bounds in a standalone `gated_session`/`SQLAlchemyUnitOfWork` occurs before the
+  standalone flag is set and is re-raised untranslated (gate timeouts are already
+  `CommandError`s). Fails closed; not fixed in 29.1c1.
+- Residual 29.1b observation 2 (TB-ADR29-09): batch commands are bounded by time and attempts
+  only; there is no explicit batch-size bound (D8.4) for seed/CLI batches.
 

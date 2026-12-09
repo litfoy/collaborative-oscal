@@ -3,7 +3,12 @@
 
 from typing import Protocol
 
-from app.domain.identity.models import UserIdentity
+from app.domain.identity.models import (
+    ActorKind,
+    ReservedIdentityError,
+    UserIdentity,
+    is_reserved_technical_issuer,
+)
 
 
 class IdentityRepository(Protocol):
@@ -18,6 +23,13 @@ class IdentityRepository(Protocol):
 
 
 class IdentityService:
+    """Trusted identity resolution for authentication adapters (ADR 0029 §2, §10).
+
+    Resolves only human identities. It confers no membership, role or assurance: a valid
+    token never changes ``identity_assurance``, and reserved technical identities are
+    rejected before and after persistence.
+    """
+
     def __init__(self, identities: IdentityRepository) -> None:
         self._identities = identities
 
@@ -29,9 +41,14 @@ class IdentityService:
         display_name: str | None,
         email: str | None,
     ) -> UserIdentity:
-        return self._identities.get_or_create(
+        if is_reserved_technical_issuer(issuer):
+            raise ReservedIdentityError("Reserved technical identities cannot be resolved.")
+        identity = self._identities.get_or_create(
             issuer=issuer,
             subject=subject,
             display_name=display_name,
             email=email,
         )
+        if identity.actor_kind is not ActorKind.HUMAN:
+            raise ReservedIdentityError("Technical identities cannot be resolved.")
+        return identity

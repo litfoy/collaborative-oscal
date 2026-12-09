@@ -61,6 +61,23 @@ class UserIdentityRecord(Base):
     __tablename__ = "user_identities"
     __table_args__ = (
         UniqueConstraint("issuer", "subject", name="uq_user_identities_issuer_subject"),
+        CheckConstraint(
+            "actor_kind IN ('human', 'technical')", name="ck_user_identities_actor_kind"
+        ),
+        CheckConstraint(
+            "identity_assurance IN ('unattested', 'distinct', 'ambiguous')",
+            name="ck_user_identities_identity_assurance",
+        ),
+        CheckConstraint(
+            "CASE WHEN actor_kind = 'technical' "
+            "THEN issuer = 'urn:collaborative-oscal:technical' "
+            "ELSE lower(issuer) <> 'urn:collaborative-oscal:technical' END",
+            name="ck_user_identities_reserved_technical_issuer",
+        ),
+        CheckConstraint(
+            "actor_kind = 'human' OR identity_assurance = 'unattested'",
+            name="ck_user_identities_technical_assurance",
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
@@ -70,6 +87,13 @@ class UserIdentityRecord(Base):
     email: Mapped[str | None] = mapped_column(String(320))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    # Database defaults only (ADR 0029 §2): the runtime role cannot insert or change them.
+    actor_kind: Mapped[str] = mapped_column(
+        String(16), nullable=False, server_default=text("'human'")
+    )
+    identity_assurance: Mapped[str] = mapped_column(
+        String(16), nullable=False, server_default=text("'unattested'")
+    )
 
 
 class TenantMembershipRecord(Base):

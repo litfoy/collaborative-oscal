@@ -1,26 +1,44 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Collaborative OSCAL Authors.
 
+from collections.abc import Mapping
 from datetime import UTC, datetime
+from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from app.domain.identity.models import MembershipStatus, TenantMembership, UserIdentity
+from app.domain.identity.models import (
+    ActorKind,
+    IdentityAssurance,
+    MembershipStatus,
+    ReservedIdentityError,
+    TenantMembership,
+    UserIdentity,
+    is_reserved_technical_issuer,
+)
 from app.persistence.models import TenantMembershipRecord, TenantRecord, UserIdentityRecord
 
+_IDENTITIES = UserIdentityRecord.__table__
 
-def _identity(record: UserIdentityRecord) -> UserIdentity:
+
+def _identity(record: UserIdentityRecord | Mapping[str, Any]) -> UserIdentity:
+    if isinstance(record, Mapping):
+        values = record
+    else:  # attribute access loads expired server defaults
+        values = {column.key: getattr(record, column.key) for column in _IDENTITIES.columns}
     return UserIdentity(
-        id=record.id,
-        issuer=record.issuer,
-        subject=record.subject,
-        display_name=record.display_name,
-        email=record.email,
-        created_at=record.created_at,
-        updated_at=record.updated_at,
+        id=values["id"],
+        issuer=values["issuer"],
+        subject=values["subject"],
+        display_name=values["display_name"],
+        email=values["email"],
+        created_at=values["created_at"],
+        updated_at=values["updated_at"],
+        actor_kind=ActorKind(values["actor_kind"]),
+        identity_assurance=IdentityAssurance(values["identity_assurance"]),
     )
 
 
@@ -52,34 +70,88 @@ class SQLIdentityRepository:
         display_name: str | None,
         email: str | None,
     ) -> UserIdentity:
-        now = datetime.now(UTC)
-        statement = insert(UserIdentityRecord).values(
-            id=uuid4(),
-            issuer=issuer,
-            subject=subject,
-            display_name=display_name,
-            email=email,
-            created_at=now,
-            updated_at=now,
-        )
-        statement = statement.on_conflict_do_update(
-            constraint="uq_user_identities_issuer_subject",
-            set_={
-                "display_name": statement.excluded.display_name,
-                "email": statement.excluded.email,
-                "updated_at": now,
-            },
-        )
-        self._session.execute(statement)
-        record = self._session.scalar(
-            select(UserIdentityRecord).where(
-                UserIdentityRecord.issuer == issuer,
-                UserIdentityRecord.subject == subject,
+        """Resolve a human identity by issuer/subject (ADR 0029 §10, milestone 29.1c1).
+
+        Not an installation-gate participant: an ordinary non-locking lookup, an INSERT of
+        a missing identity that writes only keys, display attributes and timestamps (the
+        database supplies ``human``/``unattested``), and an UPDATE only when the display
+        attributes effectively changed. Issuer, subject, kind and assurance are never
+        written. A concurrent first resolution of the same issuer/subject yields one row
+        (``ON CONFLICT DO NOTHING`` followed by a fresh READ COMMITTED lookup). Reserved
+        technical identities are rejected and never resolved.
+        """
+        if is_reserved_technical_issuer(issuer):
+            raise ReservedIdentityError("Reserved technical identities cannot be resolved.")
+        current = self._find(issuer, subject)
+        if current is None:
+            now = datetime.now(UTC)
+            inserted = (
+                self._session.execute(
+                    insert(_IDENTITIES)
+                    .values(
+                        id=uuid4(),
+                        issuer=issuer,
+                        subject=subject,
+                        display_name=display_name,
+                        email=email,
+                        created_at=now,
+                        updated_at=now,
+                    )
+                    .on_conflict_do_nothing(constraint="uq_user_identities_issuer_subject")
+                    .returning(*_IDENTITIES.columns)
+                )
+                .mappings()
+                .one_or_none()
             )
+            if inserted is not None:
+                return _human(_identity(inserted))
+            current = self._find(issuer, subject)  # a concurrent resolution inserted it
+            if current is None:
+                raise RuntimeError("Identity resolution did not find the persisted identity.")
+        identity = _human(current)
+        if identity.display_name == display_name and identity.email == email:
+            return identity
+        updated = (
+            self._session.execute(
+                update(_IDENTITIES)
+                .where(
+                    _IDENTITIES.c.id == identity.id,
+                    _IDENTITIES.c.actor_kind == ActorKind.HUMAN.value,
+                    or_(
+                        _IDENTITIES.c.display_name.is_distinct_from(display_name),
+                        _IDENTITIES.c.email.is_distinct_from(email),
+                    ),
+                )
+                .values(display_name=display_name, email=email, updated_at=datetime.now(UTC))
+                .returning(*_IDENTITIES.columns)
+            )
+            .mappings()
+            .one_or_none()
         )
-        if record is None:
-            raise RuntimeError("Identity upsert did not return a persisted identity.")
-        return _identity(record)
+        if updated is not None:
+            return _human(_identity(updated))
+        refreshed = self._find(issuer, subject)  # a concurrent resolution already updated it
+        if refreshed is None:
+            raise RuntimeError("Identity resolution lost the persisted identity.")
+        return _human(refreshed)
+
+    def _find(self, issuer: str, subject: str) -> UserIdentity | None:
+        row = (
+            self._session.execute(
+                select(_IDENTITIES).where(
+                    _IDENTITIES.c.issuer == issuer, _IDENTITIES.c.subject == subject
+                )
+            )
+            .mappings()
+            .one_or_none()
+        )
+        return _identity(row) if row is not None else None
+
+
+def _human(identity: UserIdentity) -> UserIdentity:
+    if identity.actor_kind is not ActorKind.HUMAN:
+        raise ReservedIdentityError("Technical identities cannot be resolved.")
+    return identity
 
 
 class SQLMembershipRepository:

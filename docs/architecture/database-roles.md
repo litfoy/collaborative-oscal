@@ -115,7 +115,7 @@ run only as triggers. Requirements for these and any future definer function: ow
 |---|---|---|
 | `alembic_version` | none | none |
 | `tenants`, `tenant_memberships`, `organizations` | SELECT | none |
-| `user_identities` | SELECT; INSERT(id, issuer, subject, display_name, email, created_at, updated_at); UPDATE(display_name, email, updated_at) | none |
+| `user_identities` | SELECT; INSERT(id, issuer, subject, display_name, email, created_at, updated_at); UPDATE(display_name, email, updated_at). `actor_kind`, `identity_assurance` are protected (server defaults `human`/`unattested`); CHECKs and an immutability trigger apply to all roles (29.1c1) | none |
 | `demo_seed_runs` | SELECT, INSERT | none |
 | `catalogs`, `catalog_revisions` | SELECT, INSERT (no UPDATE; cannot be row-locked by runtime — 29.1b) | none |
 | `catalog_group_indexes`, `catalog_control_indexes` | SELECT, INSERT | none |
@@ -159,6 +159,18 @@ publication, AP/AR incl. native AR import) entirely through the runtime credenti
 - The Compose seed's secondary advisory key `5506136920904621` is removed; the seed runs as one
   gated batch command on the single installation gate key.
 
+## Changed in 29.1c1
+
+- `user_identities.actor_kind` and `.identity_assurance` (migration `c8d1e4f7a2b9`) are
+  protected columns: the runtime can neither insert nor update them (42501), so it cannot
+  create technical identities or set assurance. The provisioner manifest remains empty; no
+  role gains UPDATE on identities. Reserved-issuer and technical-assurance CHECKs (23514) and
+  the `trg_user_identity_keys_immutable` trigger (keys and kind immutable) hold for every
+  role including the owner. Evidence: `tests/test_actor_identity_postgres.py`,
+  `tests/test_database_roles_hardening.py` (critical columns), `tests/test_database_roles.py`
+  (manifest vs. effective privileges).
+- The actor context uses only `set_config(..., true)` custom settings, which need no grant.
+
 ## Remaining privilege dependencies
 
 | Dependency | Evidence | Assigned to |
@@ -170,4 +182,4 @@ publication, AP/AR incl. native AR import) entirely through the runtime credenti
 | Runtime can change its own password (standard PostgreSQL behaviour). | — | Operational control; documented |
 | Verification that bootstrap targets the intended installation database (beyond `_test` naming in tests and DB ownership in the contract). No authoritative expected-database source exists yet. | — | Package 2 activation |
 | Role changes after a pooled connection was validated are only detected on new connections (checkout re-checks identity only). | `create_role_engine` | Operational: restart after role changes |
-| Most existing integration tests still use the transitional `TEST_DATABASE_URL` fixtures; in separate-role mode these are verified to run as `oscal_owner`, so they are owner evidence only. Runtime evidence comes from the `database_roles` tests, the runtime workflow tests and the 29.1b command-boundary tests (`test_command_boundary.py`, `test_command_contract_hardening.py`). | `conftest.py` | 29.1c and later milestones (TB-ADR29-06, partially addressed in 29.1b) |
+| Most existing integration tests still use the transitional `TEST_DATABASE_URL` fixtures; in separate-role mode these are verified to run as `oscal_owner`, so they are owner evidence only. Runtime evidence comes from the `database_roles` tests, the runtime workflow tests and the 29.1b command-boundary tests (`test_command_boundary.py`, `test_command_contract_hardening.py`) and the 29.1c1 identity/actor-context tests (`test_actor_identity_postgres.py`, `test_actor_context.py`). | `conftest.py` | 29.1c2 and later milestones (TB-ADR29-06, partially addressed in 29.1b and 29.1c1) |

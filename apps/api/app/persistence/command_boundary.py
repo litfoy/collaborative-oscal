@@ -61,6 +61,7 @@ from sqlalchemy.orm import Session, SessionTransaction
 
 if TYPE_CHECKING:
     from app.config import Settings
+    from app.persistence.actor_context import ActorContext
 
 logger = logging.getLogger("app.command_boundary")
 
@@ -433,9 +434,15 @@ class CommandBoundary:
     transaction (for REST commands: active membership and tenant permission). Direct
     trusted callers (operator CLI, seeds) pass ``None``.
 
-    Integration point for ADR 0029 Package 2: transaction-local actor/tenant/operation
-    context will be set on this connection between gate acquisition and ``authorize``;
-    no such context is set in milestone 29.1b.
+    ``actor_context`` (milestone 29.1c1, optional foundation path): when given, the
+    transaction-local actor/tenant/operation context (``app.persistence.actor_context``)
+    is set on the business connection immediately after the gate and before
+    ``authorize`` or any business statement, flush or savepoint; every whole-command retry
+    opens a new transaction and sets it afresh. A boundary joined to a caller's gated
+    transaction never establishes or substitutes context; it requires the caller's context
+    to carry the same actor and tenant. Without ``actor_context`` no context is set and none
+    is invented. Production writers are wired to this path in ADR 0029 Package 2; the
+    context is a trusted-writer assertion, not proof of authentication or assurance.
     """
 
     def __init__(
@@ -445,11 +452,19 @@ class CommandBoundary:
         *,
         operation: str = "command",
         authorize: CommandAuthorizer | None = None,
+        actor_context: ActorContext | None = None,
     ) -> None:
+        if actor_context is not None:
+            from app.persistence.actor_context import ActorContext as _ActorContext
+            from app.persistence.actor_context import MalformedActorContext
+
+            if not isinstance(actor_context, _ActorContext):
+                raise MalformedActorContext("An ActorContext is required.")
         self._session_factory = session_factory
         self.limits = limits
         self.operation = operation
         self._authorize = authorize
+        self.actor_context = actor_context
 
     @contextmanager
     def transaction(self) -> Iterator[Session]:
@@ -464,7 +479,8 @@ class CommandBoundary:
                 or len(session.identity_map)
             ):
                 raise RuntimeError("A command must start with a fresh Session.")
-            if _joins_external_transaction(session):
+            joined = _joins_external_transaction(session)
+            if joined:
                 # A Session bound to a caller's Connection joins that caller's transaction
                 # (seed savepoint scopes, test harnesses). It is supported only if the
                 # caller already opened that transaction as a gated command; the boundary
@@ -484,6 +500,8 @@ class CommandBoundary:
                     acquire_installation_gate(connection, self.limits, operation=self.operation)
             with session.no_autoflush:
                 _mark_gated(session)
+                if self.actor_context is not None:
+                    self._apply_actor_context(session.connection(), joined=joined)
                 if self._authorize is not None:
                     self._authorize(session)
             yield session
@@ -499,6 +517,18 @@ class CommandBoundary:
         finally:
             _clear_marks(session)
             session.close()
+
+    def _apply_actor_context(self, connection: Connection, *, joined: bool) -> None:
+        from app.persistence.actor_context import (
+            establish_actor_context,
+            inherit_actor_context,
+        )
+
+        assert self.actor_context is not None
+        if joined:
+            inherit_actor_context(connection, self.actor_context)
+        else:
+            establish_actor_context(connection, self.actor_context)
 
     def __call__(self) -> Any:
         """Allow a boundary to be passed wherever a ``SessionScope`` factory is expected."""

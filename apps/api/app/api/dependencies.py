@@ -8,6 +8,7 @@ from uuid import UUID
 
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
 from app.application.authorization import AuthorizationService
@@ -29,7 +30,15 @@ from app.authentication.tokens import (
     get_access_token_validator,
 )
 from app.config import get_settings
-from app.domain.identity.models import AuthorizedTenantContext, Permission, TenantRole, UserIdentity
+from app.domain.identity.models import (
+    ActorKind,
+    AuthorizedTenantContext,
+    Permission,
+    ReservedIdentityError,
+    TenantRole,
+    UserIdentity,
+    is_reserved_technical_issuer,
+)
 from app.persistence.database import create_session_factory
 from app.persistence.identity import SQLIdentityRepository, SQLMembershipRepository
 
@@ -95,10 +104,31 @@ def get_current_principal(
     )
 
 
+def _rejected_identity() -> HTTPException:
+    # Same response as an invalid token: no hint that a reserved identity exists.
+    return HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Invalid access token.",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+
+
 def get_current_identity(
     principal: AuthenticatedPrincipal = Depends(get_current_principal),
 ) -> UserIdentity:
+    """Resolve the trusted internal actor (ADR 0029 §2, §10).
+
+    Identity resolution is deliberately *not* an installation-gate participant: a short
+    READ COMMITTED transaction with a non-locking lookup, an insert of a missing human
+    identity or an update of changed display attributes. Technical identities can never
+    authenticate here.
+    """
+    if is_reserved_technical_issuer(principal.issuer):
+        raise _rejected_identity()
     with create_session_factory().begin() as session:
+        if isinstance(session.get_bind(), Engine):
+            # Fresh statement snapshots: a concurrent first resolution becomes visible.
+            session.connection(execution_options={"isolation_level": "READ COMMITTED"})
         if get_settings().auth_mode == "demo":
             if (
                 principal.issuer != DEMO_ISSUER
@@ -112,13 +142,18 @@ def get_current_identity(
             identity = SQLIdentityRepository(session).get_by_id(DEMO_USER_ID)
             if identity is None:
                 raise HTTPException(status_code=503, detail="Demo identity is unavailable.")
+            if identity.actor_kind is not ActorKind.HUMAN:
+                raise _rejected_identity()
             return identity
-        return IdentityService(SQLIdentityRepository(session)).resolve_identity(
-            issuer=principal.issuer,
-            subject=principal.subject,
-            display_name=principal.display_name,
-            email=principal.email,
-        )
+        try:
+            return IdentityService(SQLIdentityRepository(session)).resolve_identity(
+                issuer=principal.issuer,
+                subject=principal.subject,
+                display_name=principal.display_name,
+                email=principal.email,
+            )
+        except ReservedIdentityError as error:
+            raise _rejected_identity() from error
 
 
 def resolve_tenant_authorization(

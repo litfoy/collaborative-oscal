@@ -195,7 +195,7 @@ def test_database_schema_and_migrated_objects_are_owned_by_owner(owner_engine: E
         head = connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
     assert (database_owner, schema_owner, object_owners) == (OWNER_ROLE, OWNER_ROLE, {OWNER_ROLE})
     assert set(tables) == set(RUNTIME_TABLE_ACCESS)
-    assert head == "b7e3d9a1c5f2"
+    assert head == "c8d1e4f7a2b9"
 
 
 def test_objects_created_by_later_migrations_are_owner_owned_and_denied_by_default(

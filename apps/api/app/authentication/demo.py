@@ -6,6 +6,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.domain.identity.models import ActorKind
 from app.persistence.models import TenantMembershipRecord, TenantRecord, UserIdentityRecord
 
 DEMO_TENANT_ID = UUID("86713b38-b7f0-4b6a-9c22-4e672d5cc9d4")
@@ -34,6 +35,7 @@ def demo_state_valid(session: Session) -> bool:
         and identity
         and identity.issuer == DEMO_ISSUER
         and identity.subject == DEMO_SUBJECT
+        and identity.actor_kind == ActorKind.HUMAN.value
         and identity.display_name == DEMO_NAME
         and identity.email is None
         and membership

@@ -18,7 +18,7 @@ from collaborative_oscal_oscal.versions import (
 )
 
 from app.application.mappings import MappingService
-from app.domain.identity.models import UserIdentity
+from app.domain.identity.models import ActorKind, IdentityAssurance, UserIdentity
 from app.domain.mappings import MappingEntrySpec, MappingPairSpec
 
 
@@ -92,6 +92,8 @@ def test_generated_mapping_document_uses_official_root_and_stable_member_sets() 
         None,
         datetime.now(UTC),
         datetime.now(UTC),
+        ActorKind.HUMAN,
+        IdentityAssurance.UNATTESTED,
     )
     pair = MappingPairSpec(
         None,
@@ -148,6 +150,8 @@ def test_mapping_edit_preserves_the_existing_oscal_version() -> None:
         None,
         datetime.now(UTC),
         datetime.now(UTC),
+        ActorKind.HUMAN,
+        IdentityAssurance.UNATTESTED,
     )
     pair = MappingPairSpec(
         None,

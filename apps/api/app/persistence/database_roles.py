@@ -152,8 +152,21 @@ RUNTIME_TABLE_ACCESS: Mapping[str, RuntimeTableAccess] = {
             "updated_at",
         ),
         update_columns=("display_name", "email", "updated_at"),
-        protected_columns=("id", "issuer", "subject", "created_at"),
-        note="Identity upsert: keys on INSERT, display attributes on conflict UPDATE.",
+        # actor_kind and identity_assurance are neither insertable nor updatable by the
+        # runtime: new rows receive the database defaults human/unattested (ADR 0029 §2, §8);
+        # the reserved technical issuer is therefore uninsertable for the runtime (CHECK).
+        protected_columns=(
+            "id",
+            "issuer",
+            "subject",
+            "created_at",
+            "actor_kind",
+            "identity_assurance",
+        ),
+        note=(
+            "Identity resolution: keys and display attributes on INSERT (classification by "
+            "database default), changed display attributes on UPDATE."
+        ),
     ),
     "demo_seed_runs": RuntimeTableAccess(TableClass.SEED_MARKER, _APPEND),
     "catalogs": RuntimeTableAccess(
