@@ -14,6 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response, st
 from fastapi.responses import JSONResponse
 
 from app.api.catalog_schemas import ErrorResponse
+from app.api.commands import run_api_command, tenant_command_boundary
 from app.api.dependencies import get_current_identity, require_tenant_permission
 from app.api.mapping_schemas import (
     MappingCollectionInput,
@@ -33,7 +34,7 @@ from app.config import get_settings
 from app.domain.errors import EntityNotFoundError
 from app.domain.identity.models import AuthorizedTenantContext, Permission, UserIdentity
 from app.domain.mappings import MappingEntrySpec, MappingPairSpec
-from app.persistence.database import create_session_factory
+from app.persistence.database import create_session_factory, read_scope
 
 router = APIRouter(prefix="/api/v1")
 
@@ -53,10 +54,19 @@ RevisionId = Annotated[UUID, Path(description="Immutable catalog revision identi
 
 
 def _service() -> MappingService:
-    return MappingService(lambda: create_session_factory().begin())
+    return MappingService(read_scope(create_session_factory()))
+
+
+def _commands(context: WriteContext) -> MappingService:
+    return MappingService(
+        tenant_command_boundary(
+            context, Permission.CATALOG_WRITE, "mappings", create_session_factory()
+        )
+    )
 
 
 Service = Annotated[MappingService, Depends(_service)]
+Commands = Annotated[MappingService, Depends(_commands)]
 Identity = Annotated[UserIdentity, Depends(get_current_identity)]
 
 
@@ -151,16 +161,20 @@ def list_mapping_collections(
 def create_mapping_collection(
     context: WriteContext,
     identity: Identity,
-    service: Service,
+    service: Commands,
     request: MappingCollectionInput,
 ) -> MappingCollectionResponse:
+    specs = _specs(request)
     try:
-        collection = service.create(
-            context.tenant_id,
-            identity,
-            request.title,
-            request.description,
-            _specs(request),
+        collection = run_api_command(
+            "mappings.create",
+            lambda: service.create(
+                context.tenant_id,
+                identity,
+                request.title,
+                request.description,
+                specs,
+            ),
         )
     except EntityNotFoundError as error:
         raise _not_found(error) from error
@@ -203,19 +217,23 @@ def get_mapping_collection(
 def update_mapping_collection(
     context: WriteContext,
     identity: Identity,
-    service: Service,
+    service: Commands,
     collection_id: CollectionId,
     request: MappingCollectionUpdateInput,
 ) -> MappingCollectionResponse:
+    specs = _specs(request)
     try:
-        collection = service.update(
-            context.tenant_id,
-            collection_id,
-            request.expected_version,
-            identity,
-            request.title,
-            request.description,
-            _specs(request),
+        collection = run_api_command(
+            "mappings.update",
+            lambda: service.update(
+                context.tenant_id,
+                collection_id,
+                request.expected_version,
+                identity,
+                request.title,
+                request.description,
+                specs,
+            ),
         )
     except EntityNotFoundError as error:
         raise _not_found(error) from error
@@ -237,12 +255,17 @@ def update_mapping_collection(
 )
 def delete_mapping_collection(
     context: WriteContext,
-    service: Service,
+    service: Commands,
     collection_id: CollectionId,
     expected_version: int = Query(ge=1),
 ) -> Response:
     try:
-        service.delete(context.tenant_id, collection_id, expected_version=expected_version)
+        run_api_command(
+            "mappings.delete",
+            lambda: service.delete(
+                context.tenant_id, collection_id, expected_version=expected_version
+            ),
+        )
     except EntityNotFoundError as error:
         raise _not_found(error) from error
     except StaleMappingCollectionUpdate as error:

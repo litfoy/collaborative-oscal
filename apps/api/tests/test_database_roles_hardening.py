@@ -189,13 +189,60 @@ def test_effective_update_privileges_equal_manifest(
     assert actual == set(_ALLOWED)
 
 
-@pytest.mark.parametrize(
-    "table", ["catalogs", "catalog_revisions", "system_security_plan_implementations"]
+_FORMER_LOCK_ONLY = {
+    "catalogs": "updated_at",
+    "catalog_revisions": "updated_at",
+    "system_security_plan_implementations": "created_at",
+}
+_REVISION_LOCK_TRIGGER_FUNCTIONS = (
+    "lock_component_definition_source_revision",
+    "lock_implementation_revision",
+    "lock_mapping_member_revision",
+    "lock_profile_import_revision",
+    "lock_system_security_plan_revision",
 )
-def test_transitional_lock_columns_still_permit_row_locks(
-    table: str, runtime_engine: Engine
+
+
+@pytest.mark.parametrize(("table", "column"), sorted(_FORMER_LOCK_ONLY.items()))
+@pytest.mark.parametrize(
+    "clause", ["FOR UPDATE", "FOR NO KEY UPDATE", "FOR SHARE", "FOR KEY SHARE"]
+)
+def test_removed_lock_only_privileges_are_denied(
+    table: str, column: str, clause: str, runtime_engine: Engine
 ) -> None:
-    _allowed(runtime_engine, f"SELECT 1 FROM public.{table} WHERE false FOR UPDATE")
+    """TB-ADR29-02 (29.1b): the former lock-only columns grant neither UPDATE nor row locks."""
+    assert _denied(runtime_engine, _probe(table, column)) == INSUFFICIENT_PRIVILEGE
+    statement = f"SELECT 1 FROM public.{table} WHERE false {clause}"
+    assert _denied(runtime_engine, statement) == INSUFFICIENT_PRIVILEGE
+    assert table in _NO_UPDATE_TABLES
+    assert not RUNTIME_TABLE_ACCESS[table].transitional_lock_columns
+
+
+def test_revision_lock_triggers_run_as_owner_with_fixed_search_path(owner_engine: Engine) -> None:
+    with owner_engine.connect() as connection:
+        rows = connection.execute(
+            text(
+                "SELECT p.proname, p.prosecdef, pg_get_userbyid(p.proowner) AS owner, "
+                "p.proconfig FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace "
+                "WHERE n.nspname = 'public' AND p.proname = ANY(:names) ORDER BY p.proname"
+            ),
+            {"names": list(_REVISION_LOCK_TRIGGER_FUNCTIONS)},
+        ).all()
+        executable = connection.execute(
+            text(
+                "SELECT p.proname FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace "
+                "WHERE n.nspname = 'public' AND p.proname = ANY(:names) "
+                "AND (has_function_privilege(:runtime, p.oid, 'EXECUTE') "
+                "OR has_function_privilege('public', p.oid, 'EXECUTE'))"
+            ),
+            {"names": list(_REVISION_LOCK_TRIGGER_FUNCTIONS), "runtime": RUNTIME_ROLE},
+        ).all()
+    assert [row.proname for row in rows] == list(_REVISION_LOCK_TRIGGER_FUNCTIONS)
+    for row in rows:
+        assert row.prosecdef is True
+        assert row.owner == OWNER_ROLE
+        assert row.proconfig == ["search_path=public, pg_temp"]
+    assert executable == []
 
 
 @pytest.mark.parametrize(

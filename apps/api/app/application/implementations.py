@@ -22,6 +22,7 @@ from app.domain.implementations import (
     Responsibility,
     ResponsibilityKind,
 )
+from app.persistence.command_boundary import gated_session
 from app.persistence.models import (
     CatalogControlIndexRecord,
     CatalogRevisionRecord,
@@ -74,7 +75,7 @@ class ImplementationService:
         information: ImplementationInformation,
         profile_import_id: UUID | None = None,
     ) -> ControlImplementation:
-        with self._session_scope() as session:
+        with gated_session(self._session_scope) as session:
             if profile_id is None and profile_import_id is not None:
                 raise InvalidImplementation("An import requires a profile.")
             source_exists = session.scalar(
@@ -117,13 +118,11 @@ class ImplementationService:
                     )
                 profile_import_id = matches[0].id
             revision = session.scalar(
-                select(CatalogRevisionRecord)
-                .where(
+                select(CatalogRevisionRecord).where(
                     CatalogRevisionRecord.tenant_id == tenant_id,
                     CatalogRevisionRecord.catalog_id == catalog_id,
                     CatalogRevisionRecord.id == revision_id,
                 )
-                .with_for_update()
             )
             control = session.scalar(
                 select(CatalogControlIndexRecord.id).where(
@@ -231,7 +230,7 @@ class ImplementationService:
         information: ImplementationInformation,
     ) -> ControlImplementation:
         try:
-            with self._session_scope() as session:
+            with gated_session(self._session_scope) as session:
                 record = self._get_record(session, tenant_id, implementation_id, lock=True)
                 if record.concurrency_version != expected_version:
                     raise StaleImplementationUpdate(

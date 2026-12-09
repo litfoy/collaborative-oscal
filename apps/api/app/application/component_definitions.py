@@ -25,6 +25,7 @@ from app.domain.component_definitions import (
     ReusableComponent,
 )
 from app.domain.errors import EntityNotFoundError
+from app.persistence.command_boundary import gated_session
 from app.persistence.models import (
     CatalogControlIndexRecord,
     CatalogRevisionRecord,
@@ -89,7 +90,7 @@ class ComponentDefinitionService:
         document_id = uuid4()
         component_id = uuid4()
         component_uuid = uuid4()
-        with self._session_scope() as session:
+        with gated_session(self._session_scope) as session:
             self._lock_and_validate_sources(session, tenant_id, requirements)
             component_json, sources = self._build_component(
                 tenant_id,
@@ -179,7 +180,7 @@ class ComponentDefinitionService:
                 "A document must contain uniquely identified components."
             )
         try:
-            with self._session_scope() as session:
+            with gated_session(self._session_scope) as session:
                 record = self._get_record(session, tenant_id, document_id, lock=True)
                 if record.concurrency_version != expected_version:
                     raise StaleComponentDefinitionUpdate(
@@ -303,7 +304,7 @@ class ComponentDefinitionService:
         expected_version: int,
     ) -> ComponentDefinition | None:
         try:
-            with self._session_scope() as session:
+            with gated_session(self._session_scope) as session:
                 record = self._get_record(session, tenant_id, document_id, lock=True)
                 if record.concurrency_version != expected_version:
                     raise StaleComponentDefinitionUpdate(
@@ -368,7 +369,7 @@ class ComponentDefinitionService:
 
     def delete(self, tenant_id: UUID, document_id: UUID, *, expected_version: int) -> None:
         try:
-            with self._session_scope() as session:
+            with gated_session(self._session_scope) as session:
                 record = self._get_record(session, tenant_id, document_id, lock=True)
                 if record.concurrency_version != expected_version:
                     raise StaleComponentDefinitionUpdate(
@@ -486,13 +487,11 @@ class ComponentDefinitionService:
         )
         for catalog_id, revision_id in source_keys:
             revision = session.scalar(
-                select(CatalogRevisionRecord)
-                .where(
+                select(CatalogRevisionRecord).where(
                     CatalogRevisionRecord.tenant_id == tenant_id,
                     CatalogRevisionRecord.catalog_id == catalog_id,
                     CatalogRevisionRecord.id == revision_id,
                 )
-                .with_for_update()
             )
             if revision is None:
                 raise EntityNotFoundError("Catalog revision not found in this tenant.")

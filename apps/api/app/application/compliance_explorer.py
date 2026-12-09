@@ -51,7 +51,7 @@ class ComplianceExplorerService:
                 select(ProfileRecord).where(
                     ProfileRecord.tenant_id == tenant_id,
                     ProfileRecord.id.in_(profile_ids),
-                ).with_for_update(read=True)
+                )
             ).all()
             if len(profile_records) != len(profile_ids):
                 raise EntityNotFoundError("Profile not found.")

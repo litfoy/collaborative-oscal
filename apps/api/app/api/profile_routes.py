@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 from fastapi.responses import JSONResponse
 
 from app.api.catalog_schemas import ErrorResponse
+from app.api.commands import run_api_command, tenant_command_boundary
 from app.api.dependencies import require_tenant_permission
 from app.api.profile_schemas import (
     ProfileCreateRequest,
@@ -29,7 +30,7 @@ from app.config import get_settings
 from app.domain.errors import EntityNotFoundError
 from app.domain.identity.models import AuthorizedTenantContext, Permission
 from app.domain.profiles.models import ProfileImport
-from app.persistence.database import create_session_factory
+from app.persistence.database import create_session_factory, read_scope
 
 router = APIRouter(prefix="/api/v1")
 
@@ -47,10 +48,19 @@ ProfileId = Annotated[UUID, Path(description="Profile identifier within the tena
 
 
 def get_profile_service() -> ProfileService:
-    return ProfileService(lambda: create_session_factory().begin())
+    return ProfileService(read_scope(create_session_factory()))
+
+
+def get_profile_commands(context: ProfileWriteContext) -> ProfileService:
+    return ProfileService(
+        tenant_command_boundary(
+            context, Permission.CATALOG_WRITE, "profiles", create_session_factory()
+        )
+    )
 
 
 Service = Annotated[ProfileService, Depends(get_profile_service)]
+Commands = Annotated[ProfileService, Depends(get_profile_commands)]
 
 
 def _page_params(
@@ -120,25 +130,29 @@ def list_profiles(
     summary="Create a profile selecting controls from an immutable catalog revision",
 )
 def create_profile(
-    context: ProfileWriteContext, service: Service, request: ProfileCreateRequest
+    context: ProfileWriteContext, service: Commands, request: ProfileCreateRequest
 ) -> ProfileResponse:
+    imports = (
+        [
+            ProfileImport(item.id or uuid4(), item.catalog_id, item.revision_id, item.control_ids)
+            for item in request.imports
+        ]
+        if request.imports is not None
+        else None
+    )
     try:
-        profile = service.create(
-            context.tenant_id,
-            request.catalog_id,
-            request.revision_id,
-            request.title,
-            request.control_ids,
-            request.description,
-            imports=[
-                ProfileImport(
-                    item.id or uuid4(), item.catalog_id, item.revision_id, item.control_ids
-                )
-                for item in request.imports
-            ]
-            if request.imports is not None
-            else None,
-            oscal_version=request.oscal_version,
+        profile = run_api_command(
+            "profiles.create",
+            lambda: service.create(
+                context.tenant_id,
+                request.catalog_id,
+                request.revision_id,
+                request.title,
+                request.control_ids,
+                request.description,
+                imports=imports,
+                oscal_version=request.oscal_version,
+            ),
         )
     except EntityNotFoundError as error:
         raise _not_found(error) from error
@@ -199,26 +213,30 @@ def export_profile(
 )
 def update_profile(
     context: ProfileWriteContext,
-    service: Service,
+    service: Commands,
     profile_id: ProfileId,
     request: ProfileUpdateRequest,
 ) -> ProfileResponse:
+    imports = (
+        [
+            ProfileImport(item.id or uuid4(), item.catalog_id, item.revision_id, item.control_ids)
+            for item in request.imports
+        ]
+        if request.imports is not None
+        else None
+    )
     try:
-        profile = service.update(
-            context.tenant_id,
-            profile_id,
-            request.expected_version,
-            request.title,
-            request.control_ids,
-            request.description,
-            imports=[
-                ProfileImport(
-                    item.id or uuid4(), item.catalog_id, item.revision_id, item.control_ids
-                )
-                for item in request.imports
-            ]
-            if request.imports is not None
-            else None,
+        profile = run_api_command(
+            "profiles.update",
+            lambda: service.update(
+                context.tenant_id,
+                profile_id,
+                request.expected_version,
+                request.title,
+                request.control_ids,
+                request.description,
+                imports=imports,
+            ),
         )
     except EntityNotFoundError as error:
         raise _not_found(error) from error

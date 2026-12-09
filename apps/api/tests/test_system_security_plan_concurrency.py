@@ -1133,7 +1133,7 @@ def test_association_unchanged_context_and_removal_preserve_implementation_token
     assert after_remove_one.concurrency_version == implementation_after_first.concurrency_version
 
 
-def test_association_lock_order_is_compatible_with_validation_component_lock(
+def test_validation_is_a_non_locking_read_that_does_not_wait_for_association(
     grc_service, session_factory, monkeypatch
 ) -> None:
     context = _prepare_ssp_context(grc_service, session_factory)
@@ -1190,28 +1190,22 @@ def test_association_lock_order_is_compatible_with_validation_component_lock(
             threaded_service = SystemSecurityPlanService(lambda: _bound_scope(thread_session))
             return threaded_service.validate_plan(context["tenant_id"], plan["id"])
 
+    # 29.1b (ADR 0029 10): validation is a pure read without row locks, so it completes while
+    # the gated association holds its gate and row locks, and it sees only committed state.
     with ThreadPoolExecutor(max_workers=2) as executor:
         include_future = executor.submit(_associate)
         assert holding_component_lock.wait(timeout=5)
         validate_future = executor.submit(_validate)
         try:
-            for _ in range(200):
-                if "validate" in backend_pids:
-                    break
-                threading.Event().wait(0.01)
-            assert "validate" in backend_pids
-            _assert_blocked_by(
-                session_factory,
-                blocked_pid=backend_pids["validate"],
-                blocker_pid=backend_pids["associate"],
-            )
+            validate_result = validate_future.result(timeout=5)
+            assert not include_future.done()
         finally:
             release_component_lock.set()
 
     include_result = include_future.result()
-    validate_result = validate_future.result()
     assert include_result["concurrency_version"] == int(plan["concurrency_version"]) + 1
     assert isinstance(validate_result["valid"], bool)
+    assert validate_result["documented_control_count"] == 0
     with session_factory.begin() as session:
         persisted_count = session.scalar(
             select(func.count())

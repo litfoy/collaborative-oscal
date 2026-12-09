@@ -12,6 +12,11 @@ from sqlalchemy.orm import sessionmaker
 from app.application.catalog_import import CatalogImportMetadata, CatalogImportService
 from app.authentication.demo import DEMO_TENANT_ID
 from app.config import get_settings
+from app.persistence.command_boundary import (
+    CommandLimits,
+    acquire_installation_gate,
+    configure_command_transaction,
+)
 from app.persistence.models import CatalogRevisionRecord
 from app.persistence.repositories import SQLAlchemyUnitOfWork
 
@@ -22,10 +27,17 @@ SOURCE_URI = "https://github.com/usnistgov/oscal-content/releases/tag/v1.5.0"
 
 
 def seed_catalog(connection: Connection, catalog_path: Path) -> bool:
+    """Import the bundled catalog once, inside the caller's gated transaction.
+
+    Uses the shared installation gate (ADR 0029 10); the former secondary seed key is gone.
+    Taking the gate here is a no-op wait when the transaction owner already holds it (the
+    advisory lock is re-entrant for the owning backend).
+    """
     if get_settings().auth_mode != "demo":
         raise RuntimeError("Demo catalog seeding requires AUTH_MODE=demo.")
 
-    connection.execute(text("SELECT pg_advisory_xact_lock(5506136920904621)"))
+    acquire_installation_gate(connection, operation="seed.compose_catalog")
+    # Schema creation by the seed is transitional and deferred to Package 2 (Compose jobs).
     connection.execute(
         text("CREATE TABLE IF NOT EXISTS compose_demo_seeds (name TEXT PRIMARY KEY)")
     )
@@ -62,10 +74,15 @@ def seed_catalog(connection: Connection, catalog_path: Path) -> bool:
 
 
 def main() -> None:
-    engine = create_engine(get_settings().get_database_url(), pool_pre_ping=True)
+    settings = get_settings()
+    limits = CommandLimits.batch(settings)
+    engine = create_engine(settings.get_database_url(), pool_pre_ping=True)
     try:
-        with engine.begin() as connection:
-            created = seed_catalog(connection, CATALOG_PATH)
+        with engine.connect().execution_options(isolation_level="READ COMMITTED") as connection:
+            with connection.begin():
+                configure_command_transaction(connection, limits)
+                acquire_installation_gate(connection, limits, operation="seed.compose_catalog")
+                created = seed_catalog(connection, CATALOG_PATH)
     finally:
         engine.dispose()
     print("Demo NIST catalog imported." if created else "Demo NIST catalog seed already applied.")

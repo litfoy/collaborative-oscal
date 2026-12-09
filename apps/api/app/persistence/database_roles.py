@@ -91,10 +91,11 @@ class RuntimeTableAccess:
     column through ``update_columns`` (explicit allowlist of business-mutable and
     bookkeeping columns) and ``transitional_lock_columns``.
 
-    ``transitional_lock_columns`` receive UPDATE only because existing code or triggers take
-    row locks (``FOR UPDATE``/``FOR SHARE``) on rows the runtime never updates. PostgreSQL
-    requires UPDATE on at least one column for any row lock. Their removal is assigned to
-    milestone 29.1b (installation gate replaces these locks, ADR 0029 §8 and §10).
+    ``transitional_lock_columns`` would receive UPDATE only because code or triggers take row
+    locks (``FOR UPDATE``/``FOR SHARE``) on rows the runtime never updates (PostgreSQL
+    requires UPDATE on a column for any row lock). Milestone 29.1b removed every such use
+    (TB-ADR29-02); no table may declare them without a new, documented debt decision
+    (asserted by ``tests/test_database_roles_contract.py``).
 
     ``protected_columns`` lists every remaining column of a table that has any column-level
     UPDATE privilege. ``apply_privileges`` fails if the actual columns differ from
@@ -158,40 +159,15 @@ RUNTIME_TABLE_ACCESS: Mapping[str, RuntimeTableAccess] = {
     "catalogs": RuntimeTableAccess(
         TableClass.WORKING,
         _APPEND,
-        transitional_lock_columns=("updated_at",),
-        protected_columns=(
-            "id",
-            "tenant_id",
-            "name",
-            "description",
-            "origin_type",
-            "source_uri",
-            "source_organization",
-            "license_identifier",
-            "created_at",
-        ),
-        note="Lock-only: locked FOR UPDATE when allocating catalog revision numbers.",
+        note="Revision allocation is serialized by the installation gate; no row lock.",
     ),
     "catalog_revisions": RuntimeTableAccess(
         TableClass.WORKING,
         _APPEND,
-        transitional_lock_columns=("updated_at",),
-        protected_columns=(
-            "id",
-            "tenant_id",
-            "catalog_id",
-            "revision_number",
-            "lifecycle_status",
-            "oscal_document_uuid",
-            "oscal_version",
-            "source_version",
-            "content_sha256",
-            "content",
-            "created_at",
-            "published_at",
-            "source_format",
+        note=(
+            "Not row-locked by the runtime: services rely on the installation gate; the "
+            "revision-lock triggers run with owner rights (SECURITY DEFINER)."
         ),
-        note="Lock-only: locked FOR UPDATE by services and by revision-lock triggers.",
     ),
     "catalog_group_indexes": RuntimeTableAccess(TableClass.WORKING, _APPEND),
     "catalog_control_indexes": RuntimeTableAccess(TableClass.WORKING, _APPEND),
@@ -309,19 +285,7 @@ RUNTIME_TABLE_ACCESS: Mapping[str, RuntimeTableAccess] = {
     "system_security_plan_implementations": RuntimeTableAccess(
         TableClass.WORKING,
         _APPEND_DELETE,
-        transitional_lock_columns=("created_at",),
-        protected_columns=(
-            "id",
-            "tenant_id",
-            "system_security_plan_id",
-            "implementation_id",
-            "system_id",
-            "system_component_id",
-            "catalog_id",
-            "revision_id",
-            "oscal_control_id",
-        ),
-        note="Lock-only: associations are locked FOR UPDATE during SSP publication and removal.",
+        note="Not row-locked: the gate and the locked SSP row serialize association writers.",
     ),
     "system_security_plan_versions": RuntimeTableAccess(TableClass.IMMUTABLE, _APPEND),
     "assessment_plans": RuntimeTableAccess(

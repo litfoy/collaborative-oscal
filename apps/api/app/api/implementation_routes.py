@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from app.api.catalog_routes import Pagination, get_catalog_service
 from app.api.catalog_schemas import ControlDetailResponse
+from app.api.commands import run_api_command, tenant_command_boundary
 from app.api.dependencies import require_tenant_permission
 from app.api.implementation_schemas import (
     ImplementationCreate,
@@ -29,7 +30,7 @@ from app.domain.errors import EntityNotFoundError
 from app.domain.identity.models import AuthorizedTenantContext, Permission
 from app.domain.implementations import ImplementationInformation as Information
 from app.domain.implementations import Responsibility
-from app.persistence.database import create_session_factory
+from app.persistence.database import create_session_factory, read_scope
 
 router = APIRouter(prefix="/api/v1/tenants/{tenant_id}", tags=["implementations"])
 ReadContext = Annotated[
@@ -41,10 +42,19 @@ WriteContext = Annotated[
 
 
 def get_implementation_service() -> ImplementationService:
-    return ImplementationService(lambda: create_session_factory().begin())
+    return ImplementationService(read_scope(create_session_factory()))
+
+
+def get_implementation_commands(context: WriteContext) -> ImplementationService:
+    return ImplementationService(
+        tenant_command_boundary(
+            context, Permission.CATALOG_WRITE, "implementations", create_session_factory()
+        )
+    )
 
 
 Service = Annotated[ImplementationService, Depends(get_implementation_service)]
+Commands = Annotated[ImplementationService, Depends(get_implementation_commands)]
 CatalogService = Annotated[CatalogBrowsingService, Depends(get_catalog_service)]
 
 
@@ -114,20 +124,23 @@ def list_implementations(
 @router.post("/implementations", response_model=ImplementationResponse, status_code=201)
 def create_implementation(
     context: WriteContext,
-    service: Service,
+    service: Commands,
     request: ImplementationCreate,
 ) -> ImplementationResponse:
     try:
-        result = service.create(
-            context.tenant_id,
-            context.membership.user_id,
-            request.catalog_id,
-            request.revision_id,
-            request.oscal_control_id,
-            request.organization_id,
-            request.profile_id,
-            _information(request),
-            request.profile_import_id,
+        result = run_api_command(
+            "implementations.create",
+            lambda: service.create(
+                context.tenant_id,
+                context.membership.user_id,
+                request.catalog_id,
+                request.revision_id,
+                request.oscal_control_id,
+                request.organization_id,
+                request.profile_id,
+                _information(request),
+                request.profile_import_id,
+            ),
         )
     except EntityNotFoundError as error:
         raise _not_found(error) from error
@@ -153,17 +166,20 @@ def get_implementation(
 @router.put("/implementations/{implementation_id}", response_model=ImplementationResponse)
 def update_implementation(
     context: WriteContext,
-    service: Service,
+    service: Commands,
     implementation_id: UUID,
     request: ImplementationUpdate,
 ) -> ImplementationResponse:
     try:
-        result = service.update(
-            context.tenant_id,
-            context.membership.user_id,
-            implementation_id,
-            expected_version=request.expected_version,
-            information=_information(request),
+        result = run_api_command(
+            "implementations.update",
+            lambda: service.update(
+                context.tenant_id,
+                context.membership.user_id,
+                implementation_id,
+                expected_version=request.expected_version,
+                information=_information(request),
+            ),
         )
     except EntityNotFoundError as error:
         raise _not_found(error) from error

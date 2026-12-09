@@ -31,7 +31,12 @@ from app.authentication.demo import (
 )
 from app.config import get_settings
 from app.domain.errors import EntityNotFoundError
-from app.persistence.database import create_session_factory, create_unit_of_work_factory
+from app.persistence.database import (
+    create_batch_command_boundary,
+    create_session_factory,
+    create_unit_of_work_factory,
+    read_scope,
+)
 from app.persistence.identity import SQLIdentityRepository, SQLMembershipRepository
 from app.persistence.models import TenantMembershipRecord, TenantRecord, UserIdentityRecord
 
@@ -85,7 +90,9 @@ def _bootstrap_demo() -> None:
     if get_settings().auth_mode != "demo":
         raise ValueError("bootstrap-demo requires AUTH_MODE=demo.")
     now = datetime.now(UTC)
-    with create_session_factory().begin() as session:
+    with create_batch_command_boundary(
+        "cli.bootstrap_demo", create_session_factory()
+    ).transaction() as session:
         for model, values in (
             (TenantRecord, dict(id=DEMO_TENANT_ID, name=DEMO_TENANT_NAME, slug=DEMO_TENANT_SLUG)),
             (
@@ -139,7 +146,9 @@ def _bootstrap_tenant_admin(
     if not subject or len(subject) > 255:
         raise ValueError("The external subject must be between 1 and 255 characters.")
 
-    with create_session_factory().begin() as session:
+    with create_batch_command_boundary(
+        "cli.bootstrap_admin", create_session_factory()
+    ).transaction() as session:
         if session.get(TenantRecord, tenant_id) is None:
             raise ValueError("The selected tenant does not exist.")
         identity = IdentityService(SQLIdentityRepository(session)).resolve_identity(
@@ -223,7 +232,7 @@ def _seed_ai_governance_demo_local(
 ) -> str:
     if get_settings().auth_mode != "demo":
         raise ValueError("seed-ai-governance-demo-local requires AUTH_MODE=demo.")
-    with create_session_factory().begin() as session:
+    with read_scope(create_session_factory())() as session:
         if not demo_state_valid(session):
             raise ValueError("Demo bootstrap conflicts with existing identity or authorization.")
     return _seed_ai_governance_demo(

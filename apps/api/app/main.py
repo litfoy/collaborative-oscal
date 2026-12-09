@@ -12,6 +12,7 @@ from app.api.assessment_plan_routes import router as assessment_plan_router
 from app.api.assessment_result_routes import router as assessment_result_router
 from app.api.catalog_import_routes import router as catalog_import_router
 from app.api.catalog_routes import router as catalog_router
+from app.api.commands import command_error_handler
 from app.api.component_definition_routes import router as component_definition_router
 from app.api.implementation_routes import router as implementation_router
 from app.api.mapping_routes import router as mapping_router
@@ -19,6 +20,7 @@ from app.api.profile_routes import router as profile_router
 from app.api.routes import router as api_router
 from app.api.system_security_plan_routes import router as system_security_plan_router
 from app.config import get_settings
+from app.persistence.command_boundary import CommandError
 
 settings = get_settings()
 component_definition_diagnostics = logging.getLogger("app.component_definition_diagnostics")
@@ -60,6 +62,7 @@ app.include_router(profile_router)
 app.include_router(implementation_router)
 app.include_router(mapping_router)
 app.include_router(system_security_plan_router)
+app.add_exception_handler(CommandError, command_error_handler)
 
 
 @app.exception_handler(RequestValidationError)

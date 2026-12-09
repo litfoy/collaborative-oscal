@@ -8,6 +8,7 @@ from uuid import UUID
 
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy.orm import Session
 
 from app.application.authorization import AuthorizationService
 from app.application.identity import IdentityService
@@ -120,6 +121,36 @@ def get_current_identity(
         )
 
 
+def resolve_tenant_authorization(
+    session: Session, *, tenant_id: UUID, user_id: UUID, permission: Permission
+) -> AuthorizedTenantContext | None:
+    """The existing tenant-permission policy, evaluated on the caller's Session.
+
+    Used by the route dependency (early, ungated rejection) and again inside every REST
+    command transaction after the installation gate (ADR 0029 §10), so a route decision
+    is never the authoritative input of a mutation.
+    """
+    demo = get_settings().auth_mode == "demo"
+    if demo and tenant_id != DEMO_TENANT_ID:
+        return None
+    context = AuthorizationService().resolve_tenant_context(
+        SQLMembershipRepository(session),
+        tenant_id=tenant_id,
+        user_id=user_id,
+        required_permission=permission,
+    )
+    if (
+        demo
+        and context is not None
+        and (
+            context.membership.id != DEMO_MEMBERSHIP_ID
+            or context.membership.role != TenantRole.CATALOG_EDITOR
+        )
+    ):
+        return None
+    return context
+
+
 def require_tenant_permission(
     permission: Permission,
 ) -> Callable[..., AuthorizedTenantContext]:
@@ -130,21 +161,9 @@ def require_tenant_permission(
         if get_settings().auth_mode == "demo" and tenant_id != DEMO_TENANT_ID:
             raise HTTPException(status_code=403, detail="Tenant access denied.")
         with create_session_factory().begin() as session:
-            context = AuthorizationService().resolve_tenant_context(
-                SQLMembershipRepository(session),
-                tenant_id=tenant_id,
-                user_id=identity.id,
-                required_permission=permission,
+            context = resolve_tenant_authorization(
+                session, tenant_id=tenant_id, user_id=identity.id, permission=permission
             )
-            if (
-                get_settings().auth_mode == "demo"
-                and context is not None
-                and (
-                    context.membership.id != DEMO_MEMBERSHIP_ID
-                    or context.membership.role != TenantRole.CATALOG_EDITOR
-                )
-            ):
-                context = None
         if context is None:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,

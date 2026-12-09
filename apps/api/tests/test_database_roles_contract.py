@@ -213,18 +213,18 @@ def test_identity_keys_are_insert_only_for_runtime() -> None:
     assert set(access.update_columns) == {"display_name", "email", "updated_at"}
 
 
-def test_transitional_lock_privileges_are_limited_and_documented() -> None:
+def test_no_transitional_lock_privileges_remain() -> None:
+    """TB-ADR29-02 resolved in 29.1b: the installation gate replaced every lock-only grant."""
     transitional = {
         name: access.transitional_lock_columns
         for name, access in RUNTIME_TABLE_ACCESS.items()
         if access.transitional_lock_columns
     }
-    assert transitional == {
-        "catalogs": ("updated_at",),
-        "catalog_revisions": ("updated_at",),
-        "system_security_plan_implementations": ("created_at",),
-    }
-    assert all(RUNTIME_TABLE_ACCESS[name].note for name in transitional)
+    assert transitional == {}
+    for name in ("catalogs", "catalog_revisions", "system_security_plan_implementations"):
+        access = RUNTIME_TABLE_ACCESS[name]
+        assert not access.update_columns and not access.protected_columns
+        assert "UPDATE" not in access.privileges
 
 
 def test_provisioner_has_no_business_privileges_in_this_milestone() -> None:

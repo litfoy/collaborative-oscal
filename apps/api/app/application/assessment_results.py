@@ -27,6 +27,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
 
 from app.domain.errors import EntityNotFoundError
+from app.persistence.command_boundary import gated_session
 from app.persistence.models import (
     AssessmentPlanRecord,
     AssessmentPlanVersionRecord,
@@ -150,7 +151,7 @@ class AssessmentResultService:
         title: str,
         description: str | None,
     ) -> dict[str, Any]:
-        with self._session_scope() as session:
+        with gated_session(self._session_scope) as session:
             self._get_system(session, tenant_id, system_id)
             plan = self._get_plan(session, tenant_id, assessment_plan_id)
             if plan.system_id != system_id:
@@ -211,7 +212,7 @@ class AssessmentResultService:
     ) -> tuple[dict[str, Any], bool]:
         source_document_uuid, content_sha256 = self._source_identity(document)
         try:
-            with self._session_scope() as session:
+            with gated_session(self._session_scope) as session:
                 plan = self._get_plan(session, tenant_id, assessment_plan_id)
                 plan_version = self._get_plan_version(
                     session,
@@ -323,7 +324,7 @@ class AssessmentResultService:
         except IntegrityError as error:
             if not self._is_source_document_constraint_violation(error):
                 raise
-            with self._session_scope() as session:
+            with gated_session(self._session_scope) as session:
                 existing = session.scalar(
                     select(AssessmentResultRecord).where(
                         AssessmentResultRecord.tenant_id == tenant_id,
@@ -358,7 +359,7 @@ class AssessmentResultService:
         working_data: dict[str, Any],
     ) -> dict[str, Any]:
         try:
-            with self._session_scope() as session:
+            with gated_session(self._session_scope) as session:
                 record = self._get_result(session, tenant_id, result_id, lock=True)
                 if record.concurrency_version != expected_version:
                     raise StaleAssessmentResultUpdate(
@@ -421,7 +422,7 @@ class AssessmentResultService:
         expected_version: int,
     ) -> dict[str, Any]:
         try:
-            with self._session_scope() as session:
+            with gated_session(self._session_scope) as session:
                 record = self._get_result(session, tenant_id, result_id, lock=True)
                 if record.concurrency_version != expected_version:
                     raise StaleAssessmentResultUpdate(

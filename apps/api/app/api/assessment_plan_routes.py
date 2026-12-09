@@ -16,6 +16,7 @@ from app.api.assessment_plan_schemas import (
     AssessmentPlanVersionResponse,
     AssessmentPlanWorkingInput,
 )
+from app.api.commands import run_api_command, tenant_command_boundary
 from app.api.dependencies import require_tenant_permission
 from app.application.assessment_plans import (
     AssessmentPlanService,
@@ -24,7 +25,7 @@ from app.application.assessment_plans import (
 )
 from app.domain.errors import EntityNotFoundError
 from app.domain.identity.models import AuthorizedTenantContext, Permission
-from app.persistence.database import create_session_factory
+from app.persistence.database import create_session_factory, read_scope
 
 router = APIRouter(prefix="/api/v1/tenants/{tenant_id}", tags=["assessment-plans"])
 ReadContext = Annotated[
@@ -36,10 +37,19 @@ WriteContext = Annotated[
 
 
 def get_assessment_plan_service() -> AssessmentPlanService:
-    return AssessmentPlanService(lambda: create_session_factory().begin())
+    return AssessmentPlanService(read_scope(create_session_factory()))
+
+
+def get_assessment_plan_commands(context: WriteContext) -> AssessmentPlanService:
+    return AssessmentPlanService(
+        tenant_command_boundary(
+            context, Permission.CATALOG_WRITE, "assessment_plans", create_session_factory()
+        )
+    )
 
 
 Service = Annotated[AssessmentPlanService, Depends(get_assessment_plan_service)]
+Commands = Annotated[AssessmentPlanService, Depends(get_assessment_plan_commands)]
 
 
 def _handle_not_found(error: EntityNotFoundError) -> HTTPException:
@@ -82,18 +92,21 @@ def list_assessment_plans(
 )
 def create_assessment_plan(
     context: WriteContext,
-    service: Service,
+    service: Commands,
     system_id: UUID,
     request: AssessmentPlanCreateInput,
 ) -> AssessmentPlanResponse:
     try:
-        result = service.create_plan(
-            context.tenant_id,
-            context.membership.user_id,
-            system_id,
-            ssp_version_id=request.ssp_version_id,
-            title=request.title,
-            description=request.description,
+        result = run_api_command(
+            "assessment_plans.create",
+            lambda: service.create_plan(
+                context.tenant_id,
+                context.membership.user_id,
+                system_id,
+                ssp_version_id=request.ssp_version_id,
+                title=request.title,
+                description=request.description,
+            ),
         )
     except EntityNotFoundError as error:
         raise _handle_not_found(error) from error
@@ -116,20 +129,24 @@ def get_assessment_plan(
 @router.put("/assessment-plans/{plan_id}", response_model=AssessmentPlanResponse)
 def update_assessment_plan(
     context: WriteContext,
-    service: Service,
+    service: Commands,
     plan_id: UUID,
     request: AssessmentPlanWorkingInput,
 ) -> AssessmentPlanResponse:
+    working_data = request.model_dump(
+        mode="json", exclude={"expected_version", "title", "description"}
+    )
     try:
-        result = service.update_plan(
-            context.tenant_id,
-            context.membership.user_id,
-            plan_id,
-            expected_version=request.expected_version,
-            title=request.title,
-            description=request.description,
-            working_data=request.model_dump(
-                mode="json", exclude={"expected_version", "title", "description"}
+        result = run_api_command(
+            "assessment_plans.update",
+            lambda: service.update_plan(
+                context.tenant_id,
+                context.membership.user_id,
+                plan_id,
+                expected_version=request.expected_version,
+                title=request.title,
+                description=request.description,
+                working_data=working_data,
             ),
         )
     except EntityNotFoundError as error:
@@ -179,17 +196,20 @@ def list_assessment_plan_versions(
 )
 def create_assessment_plan_version(
     context: WriteContext,
-    service: Service,
+    service: Commands,
     plan_id: UUID,
     request: AssessmentPlanPublishInput,
     response: Response,
 ) -> AssessmentPlanVersionResponse:
     try:
-        result = service.create_version(
-            context.tenant_id,
-            context.membership.user_id,
-            plan_id,
-            expected_version=request.expected_version,
+        result = run_api_command(
+            "assessment_plans.publish",
+            lambda: service.create_version(
+                context.tenant_id,
+                context.membership.user_id,
+                plan_id,
+                expected_version=request.expected_version,
+            ),
         )
     except EntityNotFoundError as error:
         raise _handle_not_found(error) from error

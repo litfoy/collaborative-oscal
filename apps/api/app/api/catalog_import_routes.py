@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Collaborative OSCAL Authors.
 
+from collections.abc import Callable
 from typing import Annotated
 from uuid import UUID
 
@@ -8,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
+from app.api.commands import run_api_command, tenant_command_boundary
 from app.api.dependencies import require_tenant_permission
 from app.application.catalog_import import (
     CatalogImportService,
@@ -16,11 +18,22 @@ from app.application.catalog_import import (
 from app.config import get_settings
 from app.domain.errors import EntityNotFoundError
 from app.domain.identity.models import AuthorizedTenantContext, Permission
-from app.persistence.database import create_unit_of_work_factory
+from app.persistence.database import create_session_factory
+from app.persistence.repositories import SQLAlchemyUnitOfWork
 
 router = APIRouter(prefix="/api/v1", tags=["catalogs"])
 require_catalog_import = require_tenant_permission(Permission.CATALOG_IMPORT)
 ImportContext = Annotated[AuthorizedTenantContext, Depends(require_catalog_import)]
+
+
+def _import_unit_of_work_factory(
+    context: AuthorizedTenantContext, catalog_id: UUID | None
+) -> Callable[[], SQLAlchemyUnitOfWork]:
+    """Gated, re-authorized unit of work; parsing and validation run before it (ungated)."""
+    boundary = tenant_command_boundary(
+        context, Permission.CATALOG_IMPORT, "catalogs.import", create_session_factory()
+    )
+    return lambda: SQLAlchemyUnitOfWork(session_scope=boundary.transaction)
 
 
 class ImportResponse(BaseModel):
@@ -48,14 +61,17 @@ async def _import(
         if len(content) + len(chunk) > limit:
             raise HTTPException(status_code=413, detail=f"File exceeds the {limit}-byte limit.")
         content.extend(chunk)
-    service = CatalogImportService(create_unit_of_work_factory(), max_input_bytes=limit)
+    service = CatalogImportService(
+        _import_unit_of_work_factory(context, catalog_id), max_input_bytes=limit
+    )
+    data = bytes(content)
     try:
         result = await run_in_threadpool(
-            service.import_catalog,
-            context.tenant_id,
-            bytes(content),
-            "json",
-            target_catalog_id=catalog_id,
+            run_api_command,
+            "catalogs.import",
+            lambda: service.import_catalog(
+                context.tenant_id, data, "json", target_catalog_id=catalog_id
+            ),
         )
     except CatalogImportValidationError as error:
         raise HTTPException(

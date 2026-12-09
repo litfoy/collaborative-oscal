@@ -30,6 +30,7 @@ from app.domain.catalogs.read_models import Page
 from app.domain.errors import EntityNotFoundError
 from app.domain.identity.models import UserIdentity
 from app.domain.mappings import MappingCollection, MappingPairSpec
+from app.persistence.command_boundary import gated_session
 from app.persistence.mapping_repository import SQLMappingRepository, new_member_record
 from app.persistence.models import (
     CatalogControlIndexRecord,
@@ -99,7 +100,7 @@ class MappingService:
         self._validate_specs(pairs)
         now = datetime.now(UTC)
         collection_id = uuid4()
-        with self._session_scope() as session:
+        with gated_session(self._session_scope) as session:
             self._validate_sources(session, tenant_id, pairs)
             document, members = self._build_document(
                 tenant_id,
@@ -148,7 +149,7 @@ class MappingService:
     ) -> MappingCollection:
         self._validate_specs(pairs)
         try:
-            with self._session_scope() as session:
+            with gated_session(self._session_scope) as session:
                 repository = SQLMappingRepository(session)
                 existing = repository.get(tenant_id, collection_id, lock=True)
                 if existing is None:
@@ -203,7 +204,7 @@ class MappingService:
 
     def delete(self, tenant_id: UUID, collection_id: UUID, *, expected_version: int) -> None:
         try:
-            with self._session_scope() as session:
+            with gated_session(self._session_scope) as session:
                 repository = SQLMappingRepository(session)
                 existing = repository.get(tenant_id, collection_id, lock=True)
                 if existing is None:
@@ -393,13 +394,11 @@ class MappingService:
             revisions, key=lambda item: (str(item[1]), str(item[0]))
         ):
             revision = session.scalar(
-                select(CatalogRevisionRecord)
-                .where(
+                select(CatalogRevisionRecord).where(
                     CatalogRevisionRecord.tenant_id == tenant_id,
                     CatalogRevisionRecord.catalog_id == catalog_id,
                     CatalogRevisionRecord.id == revision_id,
                 )
-                .with_for_update()
             )
             if revision is None:
                 raise EntityNotFoundError("Catalog revision not found in this tenant.")

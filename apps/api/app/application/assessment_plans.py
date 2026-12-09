@@ -25,6 +25,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
 
 from app.domain.errors import EntityNotFoundError
+from app.persistence.command_boundary import gated_session
 from app.persistence.models import (
     AssessmentPlanRecord,
     AssessmentPlanVersionRecord,
@@ -88,7 +89,7 @@ class AssessmentPlanService:
         title: str,
         description: str | None,
     ) -> dict[str, Any]:
-        with self._session_scope() as session:
+        with gated_session(self._session_scope) as session:
             self._get_system(session, tenant_id, system_id)
             ssp_version = self._get_ssp_version(session, tenant_id, ssp_version_id)
             ssp = self._get_ssp(session, tenant_id, ssp_version.system_security_plan_id)
@@ -137,7 +138,7 @@ class AssessmentPlanService:
         working_data: dict[str, Any],
     ) -> dict[str, Any]:
         try:
-            with self._session_scope() as session:
+            with gated_session(self._session_scope) as session:
                 plan = self._get_plan(session, tenant_id, plan_id, lock=True)
                 if plan.concurrency_version != expected_version:
                     raise StaleAssessmentPlanUpdate(
@@ -193,7 +194,7 @@ class AssessmentPlanService:
         self, tenant_id: UUID, actor: UUID, plan_id: UUID, *, expected_version: int
     ) -> dict[str, Any]:
         try:
-            with self._session_scope() as session:
+            with gated_session(self._session_scope) as session:
                 plan = self._get_plan(session, tenant_id, plan_id, lock=True)
                 if plan.concurrency_version != expected_version:
                     raise StaleAssessmentPlanUpdate(

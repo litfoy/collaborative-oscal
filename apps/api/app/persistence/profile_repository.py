@@ -72,7 +72,10 @@ class SQLProfileRepository:
             ProfileRecord.tenant_id == tenant_id,
             ProfileRecord.id == profile_id,
         )
-        statement = statement.with_for_update() if lock else statement.with_for_update(read=True)
+        # Readers take no row lock (ADR 0029 10): pure reads run in one REPEATABLE READ
+        # snapshot; writers hold the installation gate and lock the aggregate row they change.
+        if lock:
+            statement = statement.with_for_update()
         record = self._session.scalar(statement)
         return _profile(self._session, record) if record is not None else None
 
@@ -88,7 +91,6 @@ class SQLProfileRepository:
             .order_by(ProfileRecord.created_at.desc(), ProfileRecord.id)
             .limit(limit)
             .offset(offset)
-            .with_for_update(read=True)
         )
         return Page(
             [_profile(self._session, record) for record in records], total or 0, limit, offset

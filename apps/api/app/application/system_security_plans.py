@@ -29,6 +29,7 @@ from sqlalchemy.orm.exc import StaleDataError
 
 from app.application.implementations import StaleImplementationUpdate
 from app.domain.errors import EntityNotFoundError
+from app.persistence.command_boundary import gated_session
 from app.persistence.models import (
     CatalogControlIndexRecord,
     CatalogRevisionRecord,
@@ -153,7 +154,7 @@ class SystemSecurityPlanService:
         self._validate_system_fields(
             name, operational_status, status_remarks, system_ids, information_types
         )
-        with self._session_scope() as session:
+        with gated_session(self._session_scope) as session:
             if (
                 organization_id is not None
                 and session.scalar(
@@ -208,7 +209,7 @@ class SystemSecurityPlanService:
             name, operational_status, status_remarks, system_ids, information_types
         )
         try:
-            with self._session_scope() as session:
+            with gated_session(self._session_scope) as session:
                 system = self._get_system(session, tenant_id, system_id, lock=True)
                 if system.concurrency_version != expected_version:
                     raise StaleInformationSystemUpdate(
@@ -307,7 +308,7 @@ class SystemSecurityPlanService:
                     }
                 ]
             )
-        with self._session_scope() as session:
+        with gated_session(self._session_scope) as session:
             self._get_system(session, tenant_id, system_id)
             if (
                 is_system_component
@@ -373,7 +374,7 @@ class SystemSecurityPlanService:
     ) -> dict[str, Any]:
         self._validate_component_fields(title, description, status, status_remarks)
         try:
-            with self._session_scope() as session:
+            with gated_session(self._session_scope) as session:
                 component = self._get_component(
                     session, tenant_id, system_id, component_id, lock=True
                 )
@@ -434,7 +435,7 @@ class SystemSecurityPlanService:
         status_remarks: str | None,
     ) -> dict[str, Any]:
         self._validate_component_fields(title, description, status, status_remarks)
-        with self._session_scope() as session:
+        with gated_session(self._session_scope) as session:
             self._get_system(session, tenant_id, system_id)
             source = session.scalar(
                 select(ComponentDefinitionRecord)
@@ -582,9 +583,9 @@ class SystemSecurityPlanService:
             raise InvalidSystemSecurityPlan(
                 [{"code": "missing_title", "message": "An SSP title is required."}]
             )
-        with self._session_scope() as session:
+        with gated_session(self._session_scope) as session:
             self._get_system(session, tenant_id, system_id)
-            revision = self._get_revision(session, tenant_id, catalog_id, revision_id, lock=True)
+            revision = self._get_revision(session, tenant_id, catalog_id, revision_id)
             now = datetime.now(UTC)
             plan = SystemSecurityPlanRecord(
                 id=uuid4(),
@@ -619,7 +620,7 @@ class SystemSecurityPlanService:
                 [{"code": "missing_title", "message": "An SSP title is required."}]
             )
         try:
-            with self._session_scope() as session:
+            with gated_session(self._session_scope) as session:
                 plan = self._get_plan(session, tenant_id, plan_id, lock=True)
                 if plan.concurrency_version != expected_version:
                     raise StaleSystemSecurityPlanUpdate(
@@ -654,7 +655,7 @@ class SystemSecurityPlanService:
         expected_implementation_version: int,
     ) -> dict[str, Any]:
         try:
-            with self._session_scope() as session:
+            with gated_session(self._session_scope) as session:
                 plan = self._get_plan(session, tenant_id, plan_id, lock=True)
                 if plan.concurrency_version != expected_version:
                     raise StaleSystemSecurityPlanUpdate(
@@ -826,15 +827,14 @@ class SystemSecurityPlanService:
         expected_version: int,
     ) -> dict[str, int]:
         try:
-            with self._session_scope() as session:
+            with gated_session(self._session_scope) as session:
                 plan = self._get_plan(session, tenant_id, plan_id, lock=True)
                 if plan.concurrency_version != expected_version:
                     raise StaleSystemSecurityPlanUpdate(
                         plan.id, expected_version, plan.concurrency_version
                     )
                 association = session.scalar(
-                    select(SystemSecurityPlanImplementationRecord)
-                    .where(
+                    select(SystemSecurityPlanImplementationRecord).where(
                         SystemSecurityPlanImplementationRecord.tenant_id == tenant_id,
                         SystemSecurityPlanImplementationRecord.system_security_plan_id == plan_id,
                         (
@@ -842,8 +842,9 @@ class SystemSecurityPlanService:
                             == implementation_id
                         ),
                     )
-                    .with_for_update()
                 )
+                # No row lock (the runtime has no UPDATE on associations; ADR 0029 10): the
+                # installation gate and the locked SSP row serialize cooperating writers.
                 if association is None:
                     raise EntityNotFoundError("SSP implementation contribution not found.")
                 session.delete(association)
@@ -896,17 +897,17 @@ class SystemSecurityPlanService:
         expected_version: int,
     ) -> dict[str, Any]:
         try:
-            with self._session_scope() as session:
+            with gated_session(self._session_scope) as session:
                 plan = self._get_plan(session, tenant_id, plan_id, lock=True)
                 if plan.concurrency_version != expected_version:
                     raise StaleSystemSecurityPlanUpdate(
                         plan.id, expected_version, plan.concurrency_version
                     )
                 self._get_system(session, tenant_id, plan.system_id, lock=True)
-                revision = self._get_revision(
-                    session, tenant_id, plan.catalog_id, plan.revision_id, lock=True
+                revision = self._get_revision(session, tenant_id, plan.catalog_id, plan.revision_id)
+                draft, diagnostics, _, _ = self._build_draft(
+                    session, plan, revision=revision, lock=True
                 )
-                draft, diagnostics, _, _ = self._build_draft(session, plan, revision=revision)
                 if not any(item["code"] == "oscal_schema" for item in diagnostics):
                     try:
                         validate_system_security_plan_document(
@@ -1100,19 +1101,31 @@ class SystemSecurityPlanService:
         plan: SystemSecurityPlanRecord,
         *,
         revision: CatalogRevisionRecord | None = None,
+        lock: bool = False,
     ) -> tuple[dict[str, Any], list[dict[str, str]], int, int]:
+        """Assemble the SSP draft.
+
+        Publication (``lock=True``, under the installation gate) locks the components and
+        implementations it captures; the runtime holds UPDATE on both, and the locks keep the
+        snapshot stable against non-cooperating writers. Associations are read without a
+        lock: the runtime has no UPDATE on them and the locked SSP row plus the gate
+        serialize every supported association change. Validation (``lock=False``) is a pure
+        read in one snapshot and takes no row lock (ADR 0029 10).
+        """
         system = self._get_system(session, plan.tenant_id, plan.system_id)
         revision = revision or self._get_revision(
             session, plan.tenant_id, plan.catalog_id, plan.revision_id
         )
-        components = session.scalars(
+        component_query = (
             select(SystemComponentRecord)
             .where(
                 SystemComponentRecord.tenant_id == plan.tenant_id,
                 SystemComponentRecord.system_id == plan.system_id,
             )
             .order_by(SystemComponentRecord.created_at, SystemComponentRecord.id)
-            .with_for_update()
+        )
+        components = session.scalars(
+            component_query.with_for_update() if lock else component_query
         ).all()
         associations = session.scalars(
             select(SystemSecurityPlanImplementationRecord)
@@ -1125,19 +1138,17 @@ class SystemSecurityPlanService:
                 SystemSecurityPlanImplementationRecord.system_component_id,
                 SystemSecurityPlanImplementationRecord.implementation_id,
             )
-            .with_for_update()
         ).all()
         implementations: dict[UUID, ControlImplementationRecord] = {}
         responsibilities_count = 0
         evidence_omitted_count = 0
         for association in associations:
+            implementation_query = select(ControlImplementationRecord).where(
+                ControlImplementationRecord.tenant_id == plan.tenant_id,
+                ControlImplementationRecord.id == association.implementation_id,
+            )
             implementation = session.scalar(
-                select(ControlImplementationRecord)
-                .where(
-                    ControlImplementationRecord.tenant_id == plan.tenant_id,
-                    ControlImplementationRecord.id == association.implementation_id,
-                )
-                .with_for_update()
+                implementation_query.with_for_update() if lock else implementation_query
             )
             if implementation is None:
                 raise RuntimeError("An SSP contribution has no Implementation Register record.")

@@ -31,6 +31,7 @@ from app.domain.implementations import (
     ImplementationStatus,
     OscalImplementationStatus,
 )
+from app.persistence import command_boundary
 from app.persistence.identity import SQLIdentityRepository, SQLMembershipRepository
 from app.persistence.models import AssessmentResultRecord, CatalogControlIndexRecord
 
@@ -3654,12 +3655,24 @@ def test_assessment_result_import_is_concurrency_safe_for_duplicate_submissions(
     )
     service = AssessmentResultService(lambda: session_factory.begin())
 
-    barrier = threading.Barrier(3)
+    # 29.1b: cooperating imports are serialized by the installation gate, so the ADR 0023
+    # uniqueness race can only be caused by a writer that does not take the gate. Thread A
+    # models such a writer (gate suppressed for that thread only); thread B is a normal,
+    # gated import that misses A's uncommitted row, blocks on the unique index, receives the
+    # IntegrityError after A commits and recovers through a fresh gated lookup.
+    ungated = threading.local()
+    original_ensure_gate = command_boundary.ensure_installation_gate
+
+    def _ensure_gate(session: Session) -> None:
+        if getattr(ungated, "active", False):
+            return
+        original_ensure_gate(session)
+
     insert_flush_count = {"value": 0}
     unique_recovery_used = threading.Event()
-    second_insert_flushed = threading.Event()
-    flush_lock = threading.Lock()
-    first_flush_waiting = {"value": False}
+    ungated_insert_flushed = threading.Event()
+    gated_insert_flushing = threading.Event()
+    gate_waits: list[bool] = []
 
     target_source_uuid = UUID(payload["assessment-results"]["uuid"])
 
@@ -3674,23 +3687,16 @@ def test_assessment_result_import_is_concurrency_safe_for_duplicate_submissions(
         )
         if not relevant_insert:
             return original_flush(session, *args, **kwargs)
-
-        with flush_lock:
-            insert_flush_count["value"] += 1
-            if not first_flush_waiting["value"]:
-                first_flush_waiting["value"] = True
-                is_first = True
-            else:
-                is_first = False
-
-        if is_first:
-            assert second_insert_flushed.wait(timeout=5)
-            return original_flush(session, *args, **kwargs)
-
-        try:
-            return original_flush(session, *args, **kwargs)
-        finally:
-            second_insert_flushed.set()
+        insert_flush_count["value"] += 1
+        if getattr(ungated, "active", False):
+            result = original_flush(session, *args, **kwargs)
+            ungated_insert_flushed.set()
+            assert gated_insert_flushing.wait(timeout=10)
+            threading.Event().wait(0.5)  # let B block on the unique index before A commits
+            return result
+        gate_waits.append(command_boundary.holds_installation_gate(session))
+        gated_insert_flushing.set()
+        return original_flush(session, *args, **kwargs)
 
     def _tracking_conflict_probe(error):
         matched = original_conflict_probe(error)
@@ -3698,6 +3704,7 @@ def test_assessment_result_import_is_concurrency_safe_for_duplicate_submissions(
             unique_recovery_used.set()
         return matched
 
+    monkeypatch.setattr(command_boundary, "ensure_installation_gate", _ensure_gate)
     monkeypatch.setattr(Session, "flush", _gated_flush)
     monkeypatch.setattr(
         AssessmentResultService,
@@ -3705,9 +3712,11 @@ def test_assessment_result_import_is_concurrency_safe_for_duplicate_submissions(
         staticmethod(_tracking_conflict_probe),
     )
 
-    def _submit_once() -> tuple[UUID, bool]:
+    def _submit(*, gated: bool) -> tuple[UUID, bool]:
+        ungated.active = not gated
+        if gated:
+            assert ungated_insert_flushed.wait(timeout=10)
         concurrent_service = AssessmentResultService(lambda: session_factory.begin())
-        barrier.wait(timeout=5)
         result, created = concurrent_service.import_result(
             tenant_id,
             actor,
@@ -3718,19 +3727,18 @@ def test_assessment_result_import_is_concurrency_safe_for_duplicate_submissions(
         return result["id"], created
 
     with ThreadPoolExecutor(max_workers=2) as executor:
-        first = executor.submit(_submit_once)
-        second = executor.submit(_submit_once)
-        barrier.wait(timeout=5)
-        first_result = first.result()
-        second_result = second.result()
+        first = executor.submit(_submit, gated=False)
+        second = executor.submit(_submit, gated=True)
+        first_result = first.result(timeout=30)
+        second_result = second.result(timeout=30)
 
-    assert {first_result[0], second_result[0]} <= {
-        service.list_results(tenant_id, system_id)[0]["id"]
-    }
-    assert {first_result[1], second_result[1]} == {True, False}
+    stored = service.list_results(tenant_id, system_id)
+    assert len(stored) == 1
+    assert first_result == (stored[0]["id"], True)
+    assert second_result == (stored[0]["id"], False)
     assert insert_flush_count["value"] >= 2
     assert unique_recovery_used.is_set()
-    assert len(service.list_results(tenant_id, system_id)) == 1
+    assert gate_waits == [True]
 
 
 def test_assessment_result_import_supports_publication_and_native_export(

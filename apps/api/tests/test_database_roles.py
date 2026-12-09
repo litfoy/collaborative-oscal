@@ -195,7 +195,7 @@ def test_database_schema_and_migrated_objects_are_owned_by_owner(owner_engine: E
         head = connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
     assert (database_owner, schema_owner, object_owners) == (OWNER_ROLE, OWNER_ROLE, {OWNER_ROLE})
     assert set(tables) == set(RUNTIME_TABLE_ACCESS)
-    assert head == "c1a5f9e8d2b4"
+    assert head == "b7e3d9a1c5f2"
 
 
 def test_objects_created_by_later_migrations_are_owner_owned_and_denied_by_default(
@@ -561,7 +561,7 @@ def test_owner_cleanup_runs_every_action_and_reports_failures(owner_engine: Engi
     assert cleanup.run() == []
 
 
-def test_protected_trigger_still_fires_for_runtime_lock_column(
+def test_published_revision_is_not_lockable_by_runtime_and_trigger_still_protects_it(
     runtime_engine: Engine, owner_cleanup: OwnerCleanup
 ) -> None:
     # A published revision is an immutable record and cannot be removed without bypassing
@@ -593,10 +593,12 @@ def test_protected_trigger_still_fires_for_runtime_lock_column(
                 "now": now,
             },
         )
-        locked = connection.execute(
-            text("SELECT id FROM catalog_revisions WHERE id = :id FOR UPDATE"), {"id": revision_id}
-        ).scalar_one()
-    assert str(locked) == revision_id
+    # 29.1b (TB-ADR29-02): the lock-only UPDATE(updated_at) grant is gone.
+    _assert_denied(
+        runtime_engine,
+        f"SELECT id FROM catalog_revisions WHERE id = '{revision_id}' FOR UPDATE",
+        sqlstate="42501",
+    )
     with owner_cleanup.engine.begin() as connection:
         connection.execute(
             text(
@@ -608,6 +610,12 @@ def test_protected_trigger_still_fires_for_runtime_lock_column(
     # Published revisions are immutable records; they remain in the disposable test database.
     _assert_denied(
         runtime_engine,
+        f"UPDATE catalog_revisions SET updated_at = now() WHERE id = '{revision_id}'",
+        sqlstate="42501",
+    )
+    # The immutability trigger is independent of runtime privileges and still fires.
+    _assert_denied(
+        owner_cleanup.engine,
         f"UPDATE catalog_revisions SET updated_at = now() WHERE id = '{revision_id}'",
         sqlstate="23514",
     )

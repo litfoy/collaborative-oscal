@@ -3,7 +3,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from contextlib import AbstractContextManager
 from types import TracebackType
 from uuid import UUID
 
@@ -21,6 +22,7 @@ from app.domain.catalogs.models import (
 from app.domain.errors import EntityNotFoundError
 from app.domain.organizations.models import Organization
 from app.domain.tenancy.models import Tenant
+from app.persistence.command_boundary import ensure_installation_gate
 from app.persistence.models import (
     CatalogControlIndexRecord,
     CatalogGroupIndexRecord,
@@ -209,10 +211,11 @@ class SQLCatalogRevisionRepository:
         self._session = session
 
     def next_revision_number(self, tenant_id: UUID, catalog_id: UUID) -> int:
-        catalog_statement = (
-            select(CatalogRecord)
-            .where(CatalogRecord.tenant_id == tenant_id, CatalogRecord.id == catalog_id)
-            .with_for_update()
+        # Allocation is serialized by the installation gate held by every supported writer
+        # (ADR 0029 §10); uq_catalog_revisions_tenant_catalog_number still rejects a duplicate
+        # from any non-cooperating writer. No row lock: the runtime has no UPDATE on catalogs.
+        catalog_statement = select(CatalogRecord.id).where(
+            CatalogRecord.tenant_id == tenant_id, CatalogRecord.id == catalog_id
         )
         if self._session.scalar(catalog_statement) is None:
             raise EntityNotFoundError("Catalog not found in this tenant.")
@@ -312,13 +315,40 @@ class SQLCatalogRevisionRepository:
 
 
 class SQLAlchemyUnitOfWork:
-    def __init__(self, session_factory: sessionmaker[Session]) -> None:
+    """Gated unit of work for catalog/tenant writers.
+
+    With a ``session_factory`` the unit of work owns its transaction and takes the
+    installation gate as its first statement (direct trusted callers and seed sessions
+    joined to an outer gated connection). With ``session_scope`` (for example
+    :class:`CommandBoundary`) the scope owns isolation, gate, authorization and commit.
+    """
+
+    def __init__(
+        self,
+        session_factory: sessionmaker[Session] | None = None,
+        *,
+        session_scope: Callable[[], AbstractContextManager[Session]] | None = None,
+    ) -> None:
+        if (session_factory is None) == (session_scope is None):
+            raise ValueError("Provide exactly one of session_factory or session_scope.")
         self._session_factory = session_factory
+        self._session_scope = session_scope
+        self._scope: AbstractContextManager[Session] | None = None
         self._session: Session | None = None
 
     def __enter__(self) -> SQLAlchemyUnitOfWork:
-        self._session = self._session_factory()
-        self._session.begin()
+        if self._session_scope is not None:
+            self._scope = self._session_scope()
+            self._session = self._scope.__enter__()
+        else:
+            assert self._session_factory is not None
+            self._session = self._session_factory()
+            self._session.begin()
+        try:
+            ensure_installation_gate(self._session)
+        except BaseException as error:
+            self.__exit__(type(error), error, error.__traceback__)
+            raise
         self.tenants = SQLTenantRepository(self._session)
         self.organizations = SQLOrganizationRepository(self._session)
         self.catalogs = SQLCatalogRepository(self._session)
@@ -333,6 +363,9 @@ class SQLAlchemyUnitOfWork:
     ) -> bool:
         if self._session is None:
             raise RuntimeError("Unit of work was not entered.")
+        if self._scope is not None:
+            scope, self._scope, self._session = self._scope, None, None
+            return bool(scope.__exit__(exception_type, exception, traceback))
         try:
             if exception_type is None:
                 try:
