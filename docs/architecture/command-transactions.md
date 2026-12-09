@@ -151,10 +151,11 @@ the application; the revision-lock triggers run as owner (`SECURITY DEFINER`, se
   constraints, ACLs and triggers remain the integrity boundary.
 - Actor context is not wired into REST/CLI/seed commands and nothing consumes it yet
   (29.1c2+/Package 2).
-- Residual 29.1b observation 1 (TB-ADR29-08): a DBAPI error raised while acquiring the gate or
-  setting bounds in a standalone `gated_session`/`SQLAlchemyUnitOfWork` occurs before the
-  standalone flag is set and is re-raised untranslated (gate timeouts are already
-  `CommandError`s). Fails closed; not fixed in 29.1c1.
+- Residual 29.1b observation 1 (TB-ADR29-08) is resolved: database errors while a standalone
+  `gated_session`/`SQLAlchemyUnitOfWork` sets its bounds or acquires the gate now receive
+  the same command translation as later errors (known rollback → `RetryableCommandRollback`,
+  timeout → `CommandTimeout`); `InstallationGateTimeout` and non-eligible errors are
+  unchanged, and there is still no retry inside a standalone command.
 - Residual 29.1b observation 2 (TB-ADR29-09): batch commands are bounded by time and attempts
-  only; there is no explicit batch-size bound (D8.4) for seed/CLI batches.
+  only; the mandatory D8.4 batch-size bound for seed/CLI batches is assigned to Package 2.
 

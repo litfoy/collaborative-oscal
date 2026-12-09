@@ -347,10 +347,19 @@ def ensure_installation_gate(session: Session, *, operation: str = "service.comm
             "already executed SQL or holds pending changes."
         )
     limits = _standalone_limits()
-    connection = session.connection(execution_options=_COMMAND_ISOLATION)
-    with session.no_autoflush:
-        configure_command_transaction(connection, limits)
-        acquire_installation_gate(connection, limits, operation=operation)
+    try:
+        connection = session.connection(execution_options=_COMMAND_ISOLATION)
+        with session.no_autoflush:
+            configure_command_transaction(connection, limits)
+            acquire_installation_gate(connection, limits, operation=operation)
+    except BaseException as error:
+        # TB-ADR29-08: this call owns the standalone command from here on, but its caller
+        # only learns that once we return. Translate setup failures (bounds, gate) like any
+        # later failure of the command; the caller's scope rolls back, releasing the gate.
+        translated = _translate(error, operation, committing=False)
+        if translated is None:
+            raise
+        raise translated from error
     _mark_gated(session)
     return True
 
