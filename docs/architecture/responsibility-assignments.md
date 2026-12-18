@@ -36,16 +36,23 @@ OSCAL document, property, UUID or digest.
 
 ### Package 2 activation obligations (mandatory, TB-ADR29-11)
 
-- Replace the pre-activation trigger rule atomically with actor-aware decision enforcement,
-  in the same change as compatible confirm/decline writers and participation capture.
+- Replace the pre-activation trigger rule atomically with actor-aware assignment lifecycle
+  enforcement, in the same change as the authorized confirm/decline commands and participation
+  capture.
 - Preserve every existing `pending` assignment unchanged. Never infer, backfill or migrate a
   historical confirmation or decline.
 - An assignment created before activation stays eligible for a legitimate, explicit
-  confirmation or decline by its authorized assignee after activation. That decision is
-  participation **from the actual confirmation/decline event onwards only**: it never
-  establishes retroactive participation and never repairs a historical coverage gap
-  (for example for documents published while the assignment was `pending`).
+  confirmation or decline by its authorized assignee after activation. Decision semantics
+  (ADR 0029 6 D1):
+  - **Confirmation** is permanent implementation participation by the assignee **from the
+    actual confirmation event onwards**.
+  - **Decline** is a journaled decision but is **not** implementation participation by the
+    declining assignee. It clears the blocking effect of the active pending assignment.
+  - Neither decision establishes retroactive participation or repairs a historical coverage
+    gap (for example for documents published while the assignment was `pending`).
 - Removed assignments (tombstones) remain terminal and cannot be confirmed or declined.
+  Removal ends the assignment but never erases participation that was previously recorded by
+  a confirmation.
 
 ## OSCAL interoperability and governance boundaries
 
@@ -58,14 +65,16 @@ OSCAL document, property, UUID or digest.
   identity mapping exists). Tombstones neither trigger nor inflate that count.
 - **Read paths.** `ImplementationService` (`get`, `list`, `update` results) and the SSP
   diagnostic are the only readers of `implementation_responsibilities`; both filter
-  `removed_at IS NULL`. Removed assignments confer no responsibility.
+  `removed_at IS NULL`. Removed assignments confer no current responsibility (participation
+  recorded by an earlier confirmation is unaffected; see above).
 - **Historical documents.** Published SSP/AP/AR versions, their stored documents and canonical
   hashes are untouched by assignment changes and by migration `a7c3e9f1b5d2`; a later SSP
   version reflects only active state and still omits assignments.
 - **Governance boundary.** `decision_state` and tombstones are governance evidence for ADR 0029
-  (participation, personal SoD) inside the application. Any future OSCAL representation of
-  responsibilities requires an explicit role/party identity mapping decision; it is not part
-  of 29.1c3 or of the Package 2 decision activation.
+  inside the application (participation capture in Package 2; personal SoD evaluation in
+  Package 4). Any future OSCAL representation of responsibilities requires an explicit
+  role/party identity mapping decision; it is not part of 29.1c3, of the Package 2 activation
+  or of Package 4.
 
 ## Database enforcement (every role)
 
@@ -133,6 +142,11 @@ carries a decision other than `pending`; otherwise it restores the exact 29.1c2 
 
 ## Deferred
 
-Confirm/decline commands, actor-aware decision enforcement, self-assignment starting
-confirmed, participation capture and personal SoD effects (Package 2). UI changes for
-assignment history are not part of 29.1c3.
+Sequencing follows ADR 0029:
+
+- **Package 2:** actor-aware assignment lifecycle enforcement (including the ADR 0029 6 D1
+  start states, e.g. a human self-assignment starting confirmed), authorized confirm/decline
+  commands and participation capture (TB-ADR29-11).
+- **Package 4:** personal SoD classification, evaluation and immutable determinations.
+
+UI changes for assignment history are not part of 29.1c3.
