@@ -66,6 +66,7 @@ pytestmark = [pytest.mark.integration, pytest.mark.database_roles]
 
 PREVIOUS_HEAD = "c8d1e4f7a2b9"
 INTEGRITY_HEAD = "d9e2a6b4c1f8"
+CURRENT_HEAD = "a7c3e9f1b5d2"
 FK_VIOLATION = "23503"
 CHECK_VIOLATION = "23514"
 NOT_NULL_VIOLATION = "23502"
@@ -1398,7 +1399,13 @@ def _document_hashes(connection: Connection) -> dict[str, list[tuple[str, str, s
     }
 
 
-def _populate(connection: Connection, monkeypatch: pytest.MonkeyPatch) -> RuntimeGraph:
+def _populate(connection: Connection, monkeypatch: pytest.MonkeyPatch, config: Any) -> RuntimeGraph:
+    # Populate with the current ORM at the current head, then return to the exact 29.1c2
+    # schema (29.1c3 precedent of test_actor_identity_postgres.py). The downgraded schema is
+    # identical to a fresh d9e2a6b4c1f8 installation (asserted by test_responsibility_
+    # assignments_postgres.py::test_downgrade_reproduces_the_exact_29_1c2_schema), so the
+    # upgrade paths exercised below remain the actual historical paths.
+    command.upgrade(config, "head")
     graph = _populate_with_business_graph(connection, monkeypatch)
     joined = sessionmaker(
         bind=connection, join_transaction_mode="create_savepoint", expire_on_commit=False
@@ -1433,6 +1440,7 @@ def _populate(connection: Connection, monkeypatch: pytest.MonkeyPatch) -> Runtim
         security_sensitivity_level=None,
     )
     graph.ids["second_system_id"] = second["id"]
+    command.downgrade(config, INTEGRITY_HEAD)
     return graph
 
 
@@ -1441,7 +1449,7 @@ def test_upgrade_of_populated_legacy_database_preserves_history_and_classifies_l
 ) -> None:
     with _isolated_schema(db_engine) as (connection, config, schema):
         command.upgrade(config, INTEGRITY_HEAD)
-        graph = _populate(connection, monkeypatch)
+        graph = _populate(connection, monkeypatch, config)
         # Return to the actual previous head with the populated data: the legacy state.
         command.downgrade(config, PREVIOUS_HEAD)
         legacy_columns = _columns(connection, schema)
@@ -1480,8 +1488,9 @@ def test_upgrade_of_populated_legacy_database_preserves_history_and_classifies_l
 def test_clean_installation_reaches_head_with_the_new_objects(db_engine: Engine) -> None:
     with _isolated_schema(db_engine) as (connection, config, _schema):
         command.upgrade(config, "head")
+        # The 29.1c2 objects persist at the current head (29.1c3 builds on d9e2a6b4c1f8).
         assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == (
-            INTEGRITY_HEAD
+            CURRENT_HEAD
         )
         names = set(
             connection.execute(
@@ -1606,7 +1615,7 @@ def test_preflight_fails_closed_without_repair_or_partial_effects(
 ) -> None:
     with _isolated_schema(db_engine) as (connection, config, schema):
         command.upgrade(config, INTEGRITY_HEAD)
-        graph = _populate(connection, monkeypatch)
+        graph = _populate(connection, monkeypatch, config)
         command.downgrade(config, PREVIOUS_HEAD)
         CORRUPTIONS[finding](connection, {**graph.ids, "spare_id": uuid4()})
         columns = _columns(connection, schema)
@@ -1634,7 +1643,7 @@ def test_preflight_accepts_historical_provenance_valid_under_adr_0023(
     was valid under ADR 0023 and must upgrade unchanged — no new invariant, no repair."""
     with _isolated_schema(db_engine) as (connection, config, schema):
         command.upgrade(config, INTEGRITY_HEAD)
-        graph = _populate(connection, monkeypatch)
+        graph = _populate(connection, monkeypatch, config)
         command.downgrade(config, PREVIOUS_HEAD)
         variants = [
             "jsonb_set(source_provenance, '{submitted_by}', to_jsonb(gen_random_uuid()::text))",
@@ -1737,7 +1746,7 @@ def test_downgrade_refuses_to_discard_non_legacy_classification(
 ) -> None:
     with _isolated_schema(db_engine) as (connection, config, schema):
         command.upgrade(config, INTEGRITY_HEAD)
-        graph = _populate(connection, monkeypatch)
+        graph = _populate(connection, monkeypatch, config)
         connection.execute(
             text(INSERT_AP),
             {

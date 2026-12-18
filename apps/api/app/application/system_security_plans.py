@@ -1160,6 +1160,8 @@ class SystemSecurityPlanService:
                     .where(
                         ImplementationResponsibilityRecord.tenant_id == plan.tenant_id,
                         ImplementationResponsibilityRecord.implementation_id == implementation.id,
+                        # Removed assignments (tombstones) are not operational responsibilities.
+                        ImplementationResponsibilityRecord.removed_at.is_(None),
                     )
                 )
                 or 0

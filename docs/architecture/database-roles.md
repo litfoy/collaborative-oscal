@@ -128,7 +128,8 @@ run only as triggers. Requirements for these and any future definer function: ow
 | `system_security_plans` | SELECT, INSERT; UPDATE(title, control_implementation_description, updated_by, updated_at, concurrency_version) | none |
 | `assessment_plans` | SELECT, INSERT; UPDATE(title, description, working_data, updated_by, updated_at, concurrency_version) | none |
 | `assessment_results` | SELECT, INSERT; UPDATE(title, description, working_data, updated_by, updated_at, concurrency_version); source provenance, plan/SSP pins protected | none |
-| `mapping_members`, `implementation_responsibilities`, `component_definition_components`, `component_definition_sources` | SELECT, INSERT, DELETE | none |
+| `mapping_members`, `component_definition_components`, `component_definition_sources` | SELECT, INSERT, DELETE | none |
+| `implementation_responsibilities` | SELECT; INSERT(id, tenant_id, implementation_id, kind, user_id, role); UPDATE(removed_at); no DELETE (29.1c3, see [responsibility-assignments.md](responsibility-assignments.md)) | none |
 | `system_security_plan_implementations` | SELECT, INSERT, DELETE (no UPDATE; cannot be row-locked by runtime — 29.1b) | none |
 | `system_security_plan_versions`, `assessment_plan_versions`, `assessment_result_versions`, `component_definition_snapshots` | SELECT, INSERT (no UPDATE/DELETE, cannot be row-locked; immutability triggers unchanged) | none |
 

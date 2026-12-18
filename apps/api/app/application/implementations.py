@@ -3,24 +3,28 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
 
 from app.domain.catalogs.read_models import Page
 from app.domain.errors import EntityNotFoundError
 from app.domain.implementations import (
+    AssignmentChanges,
     ControlImplementation,
+    DuplicateResponsibility,
     ImplementationInformation,
     ImplementationStatus,
     OscalImplementationStatus,
     Responsibility,
     ResponsibilityKind,
+    diff_responsibilities,
+    ensure_unique_responsibilities,
 )
 from app.persistence.command_boundary import gated_session
 from app.persistence.models import (
@@ -144,6 +148,10 @@ class ImplementationService:
                 is None
             ):
                 raise EntityNotFoundError("Organization not found.")
+            try:
+                ensure_unique_responsibilities(information.responsibilities)
+            except DuplicateResponsibility as error:
+                raise InvalidImplementation(str(error)) from error
             self._validate_responsibilities(session, tenant_id, information.responsibilities, set())
             now = datetime.now(UTC)
             record = ControlImplementationRecord(
@@ -238,16 +246,21 @@ class ImplementationService:
                         expected_version,
                         int(record.concurrency_version),
                     )
-                old = self._responsibilities(session, record)
-                self._validate_responsibilities(
-                    session, tenant_id, information.responsibilities, set(old)
-                )
-                responsibilities_changed = self._responsibilities_changed(
-                    old, information.responsibilities
-                )
-                if self._is_noop(record, old, information):
+                old_records = self._active_records(session, record)
+                old = [self._responsibility(item) for item in old_records]
+                try:
+                    changes = diff_responsibilities(
+                        [(item, self._responsibility(item)) for item in old_records],
+                        information.responsibilities,
+                    )
+                except DuplicateResponsibility as error:
+                    raise InvalidImplementation(str(error)) from error
+                self._validate_responsibilities(session, tenant_id, list(changes.added), set(old))
+                if self._is_noop(record, changes, information):
                     return self._to_domain(record, old)
                 try:
+                    # One effective command advances the token exactly once, however many
+                    # assignments change; unchanged assignments receive no write.
                     record.concurrency_version = int(record.concurrency_version) + 1
                     record.description = information.description
                     record.status = information.status.value
@@ -259,14 +272,10 @@ class ImplementationService:
                         record.oscal_status_explanation = information.oscal_status_explanation
                     record.updated_by = actor
                     record.updated_at = datetime.now(UTC)
-                    if responsibilities_changed:
-                        session.execute(
-                            delete(ImplementationResponsibilityRecord).where(
-                                ImplementationResponsibilityRecord.tenant_id == tenant_id,
-                                ImplementationResponsibilityRecord.implementation_id == record.id,
-                            )
-                        )
-                        self._save_responsibilities(session, record, information.responsibilities)
+                    for removed in changes.removed:
+                        # Terminal tombstone; the database requires the transaction time.
+                        removed.removed_at = func.now()
+                    self._save_responsibilities(session, record, list(changes.added))
                     session.flush()
                 except StaleDataError as error:
                     raise _StaleImplementationFlush(implementation_id, expected_version) from error
@@ -338,20 +347,33 @@ class ImplementationService:
                 raise InvalidImplementation("Responsible persons must be active tenant members.")
 
     @staticmethod
-    def _responsibilities(
+    def _active_records(
         session: Session, record: ControlImplementationRecord
-    ) -> list[Responsibility]:
-        rows = session.scalars(
-            select(ImplementationResponsibilityRecord)
-            .where(
-                ImplementationResponsibilityRecord.tenant_id == record.tenant_id,
-                ImplementationResponsibilityRecord.implementation_id == record.id,
-            )
-            .order_by(
-                ImplementationResponsibilityRecord.kind, ImplementationResponsibilityRecord.id
+    ) -> Sequence[ImplementationResponsibilityRecord]:
+        """Active (not removed) assignments; removed tombstones confer no responsibility."""
+        return list(
+            session.scalars(
+                select(ImplementationResponsibilityRecord)
+                .where(
+                    ImplementationResponsibilityRecord.tenant_id == record.tenant_id,
+                    ImplementationResponsibilityRecord.implementation_id == record.id,
+                    ImplementationResponsibilityRecord.removed_at.is_(None),
+                )
+                .order_by(
+                    ImplementationResponsibilityRecord.kind, ImplementationResponsibilityRecord.id
+                )
             )
         )
-        return [Responsibility(ResponsibilityKind(r.kind), r.user_id, r.role) for r in rows]
+
+    @staticmethod
+    def _responsibility(row: ImplementationResponsibilityRecord) -> Responsibility:
+        return Responsibility(ResponsibilityKind(row.kind), row.user_id, row.role)
+
+    @classmethod
+    def _responsibilities(
+        cls, session: Session, record: ControlImplementationRecord
+    ) -> list[Responsibility]:
+        return [cls._responsibility(row) for row in cls._active_records(session, record)]
 
     @staticmethod
     def _save_responsibilities(
@@ -404,15 +426,9 @@ class ImplementationService:
         )
 
     @staticmethod
-    def _responsibilities_changed(
-        old: list[Responsibility], incoming: list[Responsibility]
-    ) -> bool:
-        return set(old) != set(incoming)
-
-    @staticmethod
     def _is_noop(
         record: ControlImplementationRecord,
-        old: list[Responsibility],
+        changes: AssignmentChanges[ImplementationResponsibilityRecord],
         information: ImplementationInformation,
     ) -> bool:
         if record.description != information.description:
@@ -421,7 +437,7 @@ class ImplementationService:
             return False
         if record.evidence_references != information.evidence_references:
             return False
-        if set(old) != set(information.responsibilities):
+        if changes.changed:
             return False
         if information.oscal_implementation_status is None:
             return True

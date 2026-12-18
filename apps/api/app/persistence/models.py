@@ -8,6 +8,7 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     DateTime,
+    FetchedValue,
     ForeignKeyConstraint,
     Index,
     Integer,
@@ -664,13 +665,23 @@ class ControlImplementationRecord(Base):
 
 
 class ImplementationResponsibilityRecord(Base):
+    """Operational responsibility assignment (ADR 0029 §6 D1, §7, §9.8; milestone 29.1c3).
+
+    ``id`` permanently fixes tenant, implementation, kind, role and optional assignee
+    (database trigger ``trg_implementation_responsibility_lifecycle``). Removal sets
+    ``removed_at`` once (terminal tombstone); rows are never deleted. ``decision_state`` is
+    ``pending``/``confirmed``/``declined`` for named assignments and NULL for role-only ones;
+    before the Package 2 activation it is always ``pending`` and supplied by the database.
+    Not an OSCAL responsible-party/role and never serialized into OSCAL.
+    """
+
     __tablename__ = "implementation_responsibilities"
     __table_args__ = (
         ForeignKeyConstraint(
             ["tenant_id", "implementation_id"],
             ["control_implementations.tenant_id", "control_implementations.id"],
             name="fk_responsibilities_implementation",
-            ondelete="CASCADE",
+            ondelete="RESTRICT",
         ),
         ForeignKeyConstraint(
             ["tenant_id", "user_id"],
@@ -682,12 +693,27 @@ class ImplementationResponsibilityRecord(Base):
             "kind IN ('accountable', 'responsible', 'participant')",
             name="ck_responsibilities_kind",
         ),
-        UniqueConstraint(
+        CheckConstraint(
+            "decision_state IS NULL OR decision_state IN ('pending', 'confirmed', 'declined')",
+            name="ck_responsibilities_decision_state",
+        ),
+        CheckConstraint(
+            "(user_id IS NULL) = (decision_state IS NULL)",
+            name="ck_responsibilities_decision_shape",
+        ),
+        Index(
+            "uq_implementation_responsibilities_active",
+            "tenant_id",
             "implementation_id",
             "kind",
             "user_id",
             "role",
-            name="uq_implementation_responsibility",
+            unique=True,
+            postgresql_where=text("removed_at IS NULL"),
+            postgresql_nulls_not_distinct=True,
+        ),
+        Index(
+            "ix_implementation_responsibilities_implementation", "tenant_id", "implementation_id"
         ),
     )
 
@@ -697,6 +723,13 @@ class ImplementationResponsibilityRecord(Base):
     kind: Mapped[str] = mapped_column(String(16), nullable=False)
     user_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
     role: Mapped[str] = mapped_column(String(255), nullable=False)
+    # Database-controlled: never part of the runtime INSERT (no INSERT privilege on either
+    # column). FetchedValue keeps the ORM from rendering explicit NULLs. decision_state is
+    # supplied by the lifecycle trigger; removed_at is set only by a removal UPDATE.
+    decision_state: Mapped[str | None] = mapped_column(String(16), server_default=FetchedValue())
+    removed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), server_default=FetchedValue()
+    )
 
 
 class ComponentDefinitionRecord(Base):

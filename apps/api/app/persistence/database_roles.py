@@ -236,7 +236,25 @@ RUNTIME_TABLE_ACCESS: Mapping[str, RuntimeTableAccess] = {
         ),
         note="ImplementationService.update and SSP association binding.",
     ),
-    "implementation_responsibilities": RuntimeTableAccess(TableClass.WORKING, _APPEND_DELETE),
+    "implementation_responsibilities": RuntimeTableAccess(
+        TableClass.WORKING,
+        _SELECT,
+        # ADR 0029 §6 D1/§9.8 (29.1c3): new assignments insert identity columns only; the
+        # database supplies decision_state (pending for named assignments before Package 2).
+        # No DELETE: removal is the terminal tombstone removed_at (NULL -> now() once).
+        insert_columns=("id", "tenant_id", "implementation_id", "kind", "user_id", "role"),
+        update_columns=("removed_at",),
+        protected_columns=(
+            "id",
+            "tenant_id",
+            "implementation_id",
+            "kind",
+            "user_id",
+            "role",
+            "decision_state",
+        ),
+        note="ImplementationService assignment diff: insert added, tombstone removed.",
+    ),
     "component_definitions": RuntimeTableAccess(
         TableClass.WORKING,
         _APPEND_DELETE,
