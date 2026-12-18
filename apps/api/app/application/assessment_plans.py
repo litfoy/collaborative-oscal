@@ -24,6 +24,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
 
+from app.domain.assessment_types import PRE_ACTIVATION_ASSESSMENT_TYPE
 from app.domain.errors import EntityNotFoundError
 from app.persistence.command_boundary import gated_session
 from app.persistence.models import (
@@ -109,6 +110,8 @@ class AssessmentPlanService:
                 system_id=system_id,
                 system_security_plan_id=ssp.id,
                 system_security_plan_version_id=ssp_version.id,
+                # Server-side, never caller-selectable (ADR 0029 §4; 29.1c2 decision A).
+                assessment_type=PRE_ACTIVATION_ASSESSMENT_TYPE.value,
                 title=title.strip(),
                 description=description,
                 working_data=self._default_working_data(),
@@ -266,6 +269,8 @@ class AssessmentPlanService:
                     tenant_id=tenant_id,
                     assessment_plan_id=plan.id,
                     system_security_plan_version_id=plan.system_security_plan_version_id,
+                    # Inherited from the parent AP (fk_assessment_plan_versions_plan_pin).
+                    assessment_type=plan.assessment_type,
                     oscal_document_uuid=UUID(final_document["assessment-plan"]["uuid"]),
                     oscal_version=final_document["assessment-plan"]["metadata"][
                         "oscal-version"

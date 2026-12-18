@@ -73,12 +73,15 @@ def test_no_table_wide_update_and_every_update_table_is_fully_classified() -> No
     ["id", "tenant_id", "created_at", "created_by", "catalog_id", "revision_id", "system_id"],
 )
 def test_identity_scope_and_provenance_columns_are_never_runtime_updatable(column: str) -> None:
-    # system_id is the documented NULL->value binding exception on control_implementations.
+    # system_id is the documented NULL->value binding exception on control_implementations
+    # (write-once enforced by trg_implementation_binding_write_once, ADR 0029 §9.5).
     exempt = {("control_implementations", "system_id")}
     for name, access in RUNTIME_TABLE_ACCESS.items():
         if (name, column) not in exempt:
             assert column not in access.update_columns, (name, column)
     assert "source_provenance" in RUNTIME_TABLE_ACCESS["assessment_results"].protected_columns
+    assert "assessment_type" in RUNTIME_TABLE_ACCESS["assessment_plans"].protected_columns
+    assert "assessment_type" not in RUNTIME_TABLE_ACCESS["assessment_plans"].update_columns
 
 
 def test_column_classification_detects_unclassified_stale_and_duplicate_columns() -> None:

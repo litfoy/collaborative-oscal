@@ -101,7 +101,7 @@ class RuntimeTableAccess:
     UPDATE privilege. ``apply_privileges`` fails if the actual columns differ from
     ``update_columns + transitional_lock_columns + protected_columns``. Column-level ACLs
     complement, and do not replace, the relational invariants of ADR 0029 §9 (for example
-    write-once implementation binding), which are later milestones.
+    write-once implementation binding, enforced by database triggers since 29.1c2).
     """
 
     classification: TableClass
@@ -216,7 +216,8 @@ RUNTIME_TABLE_ACCESS: Mapping[str, RuntimeTableAccess] = {
             "oscal_implementation_status",
             "oscal_status_explanation",
             # NULL->value System/component binding on SSP association. Write-once
-            # enforcement is an ADR 0029 §9 invariant of a later milestone.
+            # (no substitution, no clearing) is enforced for every role by the trigger
+            # trg_implementation_binding_write_once (ADR 0029 §9.5, migration d9e2a6b4c1f8).
             "system_id",
             "system_component_id",
             *_AUDITED_BOOKKEEPING,
@@ -311,6 +312,8 @@ RUNTIME_TABLE_ACCESS: Mapping[str, RuntimeTableAccess] = {
             "system_id",
             "system_security_plan_id",
             "system_security_plan_version_id",
+            # ADR 0029 §4: immutable classification (also trigger-protected for every role).
+            "assessment_type",
             "created_by",
             "created_at",
         ),

@@ -133,8 +133,10 @@ run only as triggers. Requirements for these and any future definer function: ow
 | `system_security_plan_versions`, `assessment_plan_versions`, `assessment_result_versions`, `component_definition_snapshots` | SELECT, INSERT (no UPDATE/DELETE, cannot be row-locked; immutability triggers unchanged) | none |
 
 ¹ The current SSP association binds an implementation to a system/component by updating
-these columns (NULL → value). The write-once binding rule of ADR 0029 §9 is a later milestone;
-existing triggers continue to protect implementation identity.
+these columns (NULL → value). Since 29.1c2 the trigger `trg_implementation_binding_write_once`
+enforces the ADR 0029 §9.5 write-once rule for every role (no substitution, no clearing); see
+[relational-integrity.md](relational-integrity.md). Existing triggers continue to protect
+implementation identity.
 
 The allowlists were derived from the actual UPDATE statements of the application (statement
 log of the full separate-role suite plus code inventory), not from schema subtraction. The
@@ -171,6 +173,23 @@ publication, AP/AR incl. native AR import) entirely through the runtime credenti
   (manifest vs. effective privileges).
 - The actor context uses only `set_config(..., true)` custom settings, which need no grant.
 
+## Changed in 29.1c2
+
+- New columns `assessment_plans.assessment_type` and `assessment_plan_versions.assessment_type`
+  (migration `d9e2a6b4c1f8`). Runtime keeps table-wide INSERT on both tables (the pre-activation
+  AP service must write the type explicitly; there is no default); the plan column is a
+  protected column (runtime UPDATE → 42501), the version table has no UPDATE at all. No role
+  gains UPDATE; the provisioner manifest remains empty.
+- New trigger functions `protect_implementation_binding`, `protect_system_security_plan_context`,
+  `protect_assessment_plan_type`, `protect_assessment_result_origin` are owner-owned,
+  `SECURITY INVOKER`, have `search_path = pg_catalog, pg_temp`, read no tables and are not
+  executable by PUBLIC, runtime or provisioner. They apply to every role including the owner.
+- Composite foreign keys and their parent unique keys are listed in
+  [relational-integrity.md](relational-integrity.md). Evidence:
+  `tests/test_relational_integrity_postgres.py`, `tests/test_database_roles_hardening.py`
+  (critical columns incl. `assessment_type`, `source_document_uuid`),
+  `tests/test_database_roles.py` (manifest vs. effective privileges, head `d9e2a6b4c1f8`).
+
 ## Remaining privilege dependencies
 
 | Dependency | Evidence | Assigned to |
@@ -182,4 +201,5 @@ publication, AP/AR incl. native AR import) entirely through the runtime credenti
 | Runtime can change its own password (standard PostgreSQL behaviour). | — | Operational control; documented |
 | Verification that bootstrap targets the intended installation database (beyond `_test` naming in tests and DB ownership in the contract). No authoritative expected-database source exists yet. | — | Package 2 activation |
 | Role changes after a pooled connection was validated are only detected on new connections (checkout re-checks identity only). | `create_role_engine` | Operational: restart after role changes |
-| Most existing integration tests still use the transitional `TEST_DATABASE_URL` fixtures; in separate-role mode these are verified to run as `oscal_owner`, so they are owner evidence only. Runtime evidence comes from the `database_roles` tests, the runtime workflow tests and the 29.1b command-boundary tests (`test_command_boundary.py`, `test_command_contract_hardening.py`) and the 29.1c1 identity/actor-context tests (`test_actor_identity_postgres.py`, `test_actor_context.py`). | `conftest.py` | 29.1c2 and later milestones (TB-ADR29-06, partially addressed in 29.1b and 29.1c1) |
+| Runtime table-wide INSERT on `assessment_plans` can write any closed `assessment_type` value through raw SQL; supported entry points write only `legacy_unclassified` pre-activation. The §4 activation trigger (reject NULL/legacy, gate `independence_claimed`) is not installed yet. | `test_relational_integrity_postgres.py` | Package 2 activation blocker (TB-ADR29-10, mandatory) |
+| Most existing integration tests still use the transitional `TEST_DATABASE_URL` fixtures; in separate-role mode these are verified to run as `oscal_owner`, so they are owner evidence only. Runtime evidence comes from the `database_roles` tests, the runtime workflow tests and the 29.1b command-boundary tests (`test_command_boundary.py`, `test_command_contract_hardening.py`), the 29.1c1 identity/actor-context tests (`test_actor_identity_postgres.py`, `test_actor_context.py`) and the 29.1c2 relational-integrity tests (`test_relational_integrity_postgres.py`). | `conftest.py` | Later milestones (TB-ADR29-06, partially addressed in 29.1b, 29.1c1 and 29.1c2) |

@@ -982,6 +982,15 @@ class SystemSecurityPlanRecord(Base):
             "revision_id",
             name="uq_system_security_plans_context",
         ),
+        # ADR 0029 §9.1 parent keys: AP (tenant, ssp, system) and SSP version baseline.
+        UniqueConstraint("tenant_id", "id", "system_id", name="uq_system_security_plans_system"),
+        UniqueConstraint(
+            "tenant_id",
+            "id",
+            "catalog_id",
+            "revision_id",
+            name="uq_system_security_plans_baseline",
+        ),
         ForeignKeyConstraint(
             ["tenant_id", "system_id"],
             ["information_systems.tenant_id", "information_systems.id"],
@@ -1047,6 +1056,18 @@ class SystemSecurityPlanVersionRecord(Base):
             name="fk_system_security_plan_versions_plan",
             ondelete="RESTRICT",
         ),
+        # ADR 0029 §9.1: a version's catalog/revision is its parent SSP's baseline.
+        ForeignKeyConstraint(
+            ["tenant_id", "system_security_plan_id", "catalog_id", "revision_id"],
+            [
+                "system_security_plans.tenant_id",
+                "system_security_plans.id",
+                "system_security_plans.catalog_id",
+                "system_security_plans.revision_id",
+            ],
+            name="fk_system_security_plan_versions_plan_baseline",
+            ondelete="RESTRICT",
+        ),
         ForeignKeyConstraint(
             ["tenant_id", "catalog_id", "revision_id"],
             ["catalog_revisions.tenant_id", "catalog_revisions.catalog_id", "catalog_revisions.id"],
@@ -1088,6 +1109,19 @@ class AssessmentPlanRecord(Base):
             "system_security_plan_version_id",
             name="uq_assessment_plans_context",
         ),
+        # ADR 0029 §9.2/§9.3 parent keys for AP versions and ARs.
+        UniqueConstraint("tenant_id", "id", "system_id", name="uq_assessment_plans_system"),
+        UniqueConstraint(
+            "tenant_id",
+            "id",
+            "system_security_plan_version_id",
+            "assessment_type",
+            name="uq_assessment_plans_version_pin",
+        ),
+        CheckConstraint(
+            "assessment_type IN ('self_assessment', 'independence_claimed', 'legacy_unclassified')",
+            name="ck_assessment_plans_assessment_type",
+        ),
         ForeignKeyConstraint(
             ["tenant_id", "system_id"],
             ["information_systems.tenant_id", "information_systems.id"],
@@ -1104,6 +1138,27 @@ class AssessmentPlanRecord(Base):
             ["tenant_id", "system_security_plan_version_id"],
             ["system_security_plan_versions.tenant_id", "system_security_plan_versions.id"],
             name="fk_assessment_plans_ssp_version",
+            ondelete="RESTRICT",
+        ),
+        # ADR 0029 §9.1: the SSP belongs to the AP's System; the pin belongs to that SSP.
+        ForeignKeyConstraint(
+            ["tenant_id", "system_security_plan_id", "system_id"],
+            [
+                "system_security_plans.tenant_id",
+                "system_security_plans.id",
+                "system_security_plans.system_id",
+            ],
+            name="fk_assessment_plans_ssp_system",
+            ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "system_security_plan_version_id", "system_security_plan_id"],
+            [
+                "system_security_plan_versions.tenant_id",
+                "system_security_plan_versions.id",
+                "system_security_plan_versions.system_security_plan_id",
+            ],
+            name="fk_assessment_plans_ssp_version_pin",
             ondelete="RESTRICT",
         ),
         ForeignKeyConstraint(
@@ -1128,6 +1183,8 @@ class AssessmentPlanRecord(Base):
     system_security_plan_version_id: Mapped[UUID] = mapped_column(
         Uuid(as_uuid=True), nullable=False
     )
+    # ADR 0029 §4: immutable relational classification; no column default (explicit writer).
+    assessment_type: Mapped[str] = mapped_column(String(32), nullable=False)
     title: Mapped[str] = mapped_column(String(255), nullable=False)
     description: Mapped[str | None] = mapped_column(Text)
     working_data: Mapped[dict] = mapped_column(JSONB, nullable=False)
@@ -1156,10 +1213,31 @@ class AssessmentPlanVersionRecord(Base):
             "content_sha256",
             name="uq_assessment_plan_versions_digest",
         ),
+        CheckConstraint(
+            "assessment_type IN ('self_assessment', 'independence_claimed', 'legacy_unclassified')",
+            name="ck_assessment_plan_versions_assessment_type",
+        ),
         ForeignKeyConstraint(
             ["tenant_id", "assessment_plan_id"],
             ["assessment_plans.tenant_id", "assessment_plans.id"],
             name="fk_assessment_plan_versions_plan",
+            ondelete="RESTRICT",
+        ),
+        # ADR 0029 §9.2: a version keeps its parent's exact SSP-version pin and type.
+        ForeignKeyConstraint(
+            [
+                "tenant_id",
+                "assessment_plan_id",
+                "system_security_plan_version_id",
+                "assessment_type",
+            ],
+            [
+                "assessment_plans.tenant_id",
+                "assessment_plans.id",
+                "assessment_plans.system_security_plan_version_id",
+                "assessment_plans.assessment_type",
+            ],
+            name="fk_assessment_plan_versions_plan_pin",
             ondelete="RESTRICT",
         ),
         ForeignKeyConstraint(
@@ -1182,6 +1260,8 @@ class AssessmentPlanVersionRecord(Base):
     system_security_plan_version_id: Mapped[UUID] = mapped_column(
         Uuid(as_uuid=True), nullable=False
     )
+    # Inherited from the parent AP (composite FK); never selected independently.
+    assessment_type: Mapped[str] = mapped_column(String(32), nullable=False)
     oscal_document_uuid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
     oscal_version: Mapped[str] = mapped_column(String(32), nullable=False)
     document_version: Mapped[str] = mapped_column(String(64), nullable=False)
@@ -1204,6 +1284,13 @@ class AssessmentResultRecord(Base):
             "assessment_plan_version_id",
             name="uq_assessment_results_context",
         ),
+        # ADR 0029 §9.4 parent key for AR versions.
+        UniqueConstraint(
+            "tenant_id",
+            "id",
+            "assessment_plan_version_id",
+            name="uq_assessment_results_plan_version",
+        ),
         ForeignKeyConstraint(
             ["tenant_id", "system_id"],
             ["information_systems.tenant_id", "information_systems.id"],
@@ -1220,6 +1307,27 @@ class AssessmentResultRecord(Base):
             ["tenant_id", "assessment_plan_version_id"],
             ["assessment_plan_versions.tenant_id", "assessment_plan_versions.id"],
             name="fk_assessment_results_plan_version",
+            ondelete="RESTRICT",
+        ),
+        # ADR 0029 §9.3: the AP belongs to the AR's System; the pin belongs to that AP.
+        ForeignKeyConstraint(
+            ["tenant_id", "assessment_plan_id", "system_id"],
+            [
+                "assessment_plans.tenant_id",
+                "assessment_plans.id",
+                "assessment_plans.system_id",
+            ],
+            name="fk_assessment_results_plan_system",
+            ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "assessment_plan_version_id", "assessment_plan_id"],
+            [
+                "assessment_plan_versions.tenant_id",
+                "assessment_plan_versions.id",
+                "assessment_plan_versions.assessment_plan_id",
+            ],
+            name="fk_assessment_results_plan_version_pin",
             ondelete="RESTRICT",
         ),
         ForeignKeyConstraint(
@@ -1295,6 +1403,17 @@ class AssessmentResultVersionRecord(Base):
             ["tenant_id", "assessment_plan_version_id"],
             ["assessment_plan_versions.tenant_id", "assessment_plan_versions.id"],
             name="fk_assessment_result_versions_plan_version",
+            ondelete="RESTRICT",
+        ),
+        # ADR 0029 §9.4: a version keeps its parent AR's exact AP-version pin.
+        ForeignKeyConstraint(
+            ["tenant_id", "assessment_result_id", "assessment_plan_version_id"],
+            [
+                "assessment_results.tenant_id",
+                "assessment_results.id",
+                "assessment_results.assessment_plan_version_id",
+            ],
+            name="fk_assessment_result_versions_result_pin",
             ondelete="RESTRICT",
         ),
         Index(

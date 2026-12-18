@@ -426,7 +426,11 @@ def test_migration_preserves_populated_legacy_state(
     db_engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     with _isolated_schema(db_engine) as (connection, config, schema):
-        command.upgrade(config, CLASSIFICATION_HEAD)
+        # Populate with the current ORM (head schema), then return to the legacy schema. The
+        # downgraded schema is identical to a fresh b7e3d9a1c5f2 installation (asserted by
+        # test_relational_integrity_postgres.py::test_downgrade_reproduces_the_exact_
+        # historical_schema), so the upgrade below is the actual historical path.
+        command.upgrade(config, "head")
         graph = _populate_with_business_graph(connection, monkeypatch)
         connection.execute(
             text(
