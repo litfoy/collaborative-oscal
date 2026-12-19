@@ -66,7 +66,7 @@ pytestmark = [pytest.mark.integration, pytest.mark.database_roles]
 
 PREVIOUS_HEAD = "c8d1e4f7a2b9"
 INTEGRITY_HEAD = "d9e2a6b4c1f8"
-CURRENT_HEAD = "a7c3e9f1b5d2"
+CURRENT_HEAD = "f3b8c2d6a9e4"
 FK_VIOLATION = "23503"
 CHECK_VIOLATION = "23514"
 NOT_NULL_VIOLATION = "23502"
@@ -1488,7 +1488,7 @@ def test_upgrade_of_populated_legacy_database_preserves_history_and_classifies_l
 def test_clean_installation_reaches_head_with_the_new_objects(db_engine: Engine) -> None:
     with _isolated_schema(db_engine) as (connection, config, _schema):
         command.upgrade(config, "head")
-        # The 29.1c2 objects persist at the current head (29.1c3 builds on d9e2a6b4c1f8).
+        # The 29.1c2 objects persist at the current head (29.1c3 and 29.1c4a build on it).
         assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == (
             CURRENT_HEAD
         )

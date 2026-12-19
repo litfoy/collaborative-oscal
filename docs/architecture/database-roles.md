@@ -3,8 +3,10 @@
 Status: foundation implemented for development and tests. **Not activated** for Compose or any
 installation. Milestone 29.1b added the installation write gate and the command transaction
 boundary (see [command-transactions.md](command-transactions.md)) and removed the transitional
-lock-only privileges. Resource grants, actor context, the participation journal and personal
-SoD are not implemented; no claim is made that the ADR 0029 security architecture is complete.
+lock-only privileges. Milestone 29.1c4a added the participation-journal schema without any
+capture ([participation-journal.md](participation-journal.md)). Resource grants, journal
+capture and personal SoD are not implemented; no claim is made that the ADR 0029 security
+architecture is complete.
 
 ## Roles
 
@@ -122,7 +124,8 @@ run only as triggers. Requirements for these and any future definer function: ow
 | `profiles` | SELECT, INSERT; UPDATE(title, document, updated_at, concurrency_version) | none |
 | `profile_imports` | SELECT, INSERT; UPDATE(position, active) | none |
 | `mapping_collections`, `component_definitions` | SELECT, INSERT, DELETE; UPDATE(document, updated_by, updated_at, concurrency_version) | none |
-| `control_implementations` | SELECT, INSERT; UPDATE(description, status, evidence_references, oscal_implementation_status, oscal_status_explanation, system_id¹, system_component_id¹, updated_by, updated_at, concurrency_version) | none |
+| `system_journal_heads`, `participation_events` | none (owner-only; 29.1c4a, see [participation-journal.md](participation-journal.md)) | none |
+| `control_implementations` | SELECT; INSERT on every column except `provenance_complete` (29.1c4a); UPDATE(description, status, evidence_references, oscal_implementation_status, oscal_status_explanation, system_id¹, system_component_id¹, updated_by, updated_at, concurrency_version) | none |
 | `information_systems` | SELECT, INSERT; UPDATE(name, description, system_boundary, system_ids, information_types, operational_status, status_remarks, security_sensitivity_level, updated_by, updated_at, concurrency_version) | none |
 | `system_components` | SELECT, INSERT; UPDATE(component, updated_by, updated_at, concurrency_version) | none |
 | `system_security_plans` | SELECT, INSERT; UPDATE(title, control_implementation_description, updated_by, updated_at, concurrency_version) | none |

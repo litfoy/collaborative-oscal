@@ -69,7 +69,9 @@ Runtime keeps the narrow column UPDATE privilege needed for the legitimate first
 
 The binding is the stable routing key for future participation routing (ADR 0029 §7): once an
 implementation is bound, its System never changes, so later journal events can be attributed
-to exactly one System head. No journal or participation history is written in this milestone.
+to exactly one System head. No journal or participation history is written in this milestone
+(the journal schema follows in 29.1c4a without capture; see
+[participation-journal.md](participation-journal.md)).
 
 ## Assessment type (§4, §9.6, §11)
 

@@ -81,6 +81,7 @@ class TableClass(StrEnum):
     SEED_MARKER = "seed_marker"
     WORKING = "working"
     IMMUTABLE = "immutable"
+    JOURNAL = "journal"
 
 
 @dataclass(frozen=True)
@@ -208,7 +209,33 @@ RUNTIME_TABLE_ACCESS: Mapping[str, RuntimeTableAccess] = {
     "mapping_members": RuntimeTableAccess(TableClass.WORKING, _APPEND_DELETE),
     "control_implementations": RuntimeTableAccess(
         TableClass.WORKING,
-        _APPEND,
+        _SELECT,
+        # ADR 0029 §7/§8 (29.1c4a): no table-wide INSERT, so the database-controlled
+        # provenance_complete classification can never be supplied by the runtime. Every other
+        # column remains insertable exactly as before (including system_id and
+        # system_component_id: initially bound INSERT is not restricted in 29.1c4a).
+        insert_columns=(
+            "id",
+            "tenant_id",
+            "organization_id",
+            "system_id",
+            "system_component_id",
+            "profile_id",
+            "profile_import_id",
+            "catalog_id",
+            "revision_id",
+            "oscal_control_id",
+            "description",
+            "status",
+            "oscal_implementation_status",
+            "oscal_status_explanation",
+            "evidence_references",
+            "created_by",
+            "updated_by",
+            "created_at",
+            "updated_at",
+            "concurrency_version",
+        ),
         update_columns=(
             "description",
             "status",
@@ -233,8 +260,11 @@ RUNTIME_TABLE_ACCESS: Mapping[str, RuntimeTableAccess] = {
             "oscal_control_id",
             "created_by",
             "created_at",
+            # Database-supplied (false before activation) and immutable for every role
+            # (trigger trg_implementation_provenance, ADR 0029 §7, milestone 29.1c4a).
+            "provenance_complete",
         ),
-        note="ImplementationService.update and SSP association binding.",
+        note="ImplementationService.create/update and SSP association binding.",
     ),
     "implementation_responsibilities": RuntimeTableAccess(
         TableClass.WORKING,
@@ -357,6 +387,15 @@ RUNTIME_TABLE_ACCESS: Mapping[str, RuntimeTableAccess] = {
         note="AssessmentResultService.update_result and publication; import source immutable.",
     ),
     "assessment_result_versions": RuntimeTableAccess(TableClass.IMMUTABLE, _APPEND),
+    # ADR 0029 §7/§8 (29.1c4a): no direct journal or head access for any business role.
+    # Heads are initialized by the owner-defined trigger trg_system_journal_head_initialize
+    # (SECURITY DEFINER); no writer appends events before the coordinated activation.
+    "system_journal_heads": RuntimeTableAccess(
+        TableClass.JOURNAL, note="Owner-only; initialized by database trigger."
+    ),
+    "participation_events": RuntimeTableAccess(
+        TableClass.JOURNAL, note="Owner-only; empty and not captured before activation."
+    ),
 }
 
 # Milestone 29.1a prepares only the isolated provisioner role and credential boundary.

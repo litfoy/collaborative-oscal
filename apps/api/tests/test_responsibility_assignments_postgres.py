@@ -62,6 +62,7 @@ RESTRICT_VIOLATION = "23001"
 FK_VIOLATION = "23503"
 UNIQUE_VIOLATION = "23505"
 INSUFFICIENT_PRIVILEGE = "42501"
+FEATURE_NOT_SUPPORTED = "0A000"
 ACTIVE_INDEX = "uq_implementation_responsibilities_active"
 DECISION = "trg_implementation_responsibility_decision"
 LIFECYCLE = "trg_implementation_responsibility_lifecycle"
@@ -420,7 +421,11 @@ def test_lifecycle_trigger_holds_for_the_owner(
             RESTRICT_VIOLATION,
             retained,
         )
-        assert _rejected(connection, f"TRUNCATE {TABLE}")[0] == RESTRICT_VIOLATION
+        # 29.1c4a: participation_events references this table, so a plain TRUNCATE is
+        # refused by PostgreSQL's FK check (0A000) before any trigger; TRUNCATE ... CASCADE
+        # reaches the retention triggers and is refused as well.
+        assert _rejected(connection, f"TRUNCATE {TABLE}")[0] == FEATURE_NOT_SUPPORTED
+        assert _rejected(connection, f"TRUNCATE {TABLE} CASCADE")[0] == RESTRICT_VIOLATION
         assert _rejected(
             connection, "DELETE FROM control_implementations WHERE id = :id", id=implementation_id
         ) == (FK_VIOLATION, "fk_responsibilities_implementation")

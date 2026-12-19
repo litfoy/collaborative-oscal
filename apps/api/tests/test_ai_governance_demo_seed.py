@@ -54,6 +54,7 @@ from app.persistence.models import (
     MappingCollectionRecord,
     MappingMemberRecord,
     SystemComponentRecord,
+    SystemJournalHeadRecord,
     SystemSecurityPlanImplementationRecord,
     SystemSecurityPlanRecord,
     SystemSecurityPlanVersionRecord,
@@ -1011,6 +1012,14 @@ def test_governance_coverage_extension_fails_when_marker_state_is_partially_pres
             )
         ).all()
         if system_ids:
+            # 29.1c4a: each System has a RESTRICT-protected journal head; an empty legacy_gap
+            # head may only be removed together with its System in the same transaction.
+            session.execute(
+                delete(SystemJournalHeadRecord).where(
+                    SystemJournalHeadRecord.tenant_id == tenant.id,
+                    SystemJournalHeadRecord.system_id.in_(system_ids),
+                )
+            )
             session.execute(
                 delete(SystemComponentRecord).where(
                     SystemComponentRecord.tenant_id == tenant.id,

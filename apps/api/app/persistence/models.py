@@ -5,6 +5,7 @@ from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     CheckConstraint,
     DateTime,
@@ -18,7 +19,7 @@ from sqlalchemy import (
     Uuid,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -79,6 +80,8 @@ class UserIdentityRecord(Base):
             "actor_kind = 'human' OR identity_assurance = 'unattested'",
             name="ck_user_identities_technical_assurance",
         ),
+        # Parent key of fk_participation_events_actor (29.1c4a): event actor kind = identity kind.
+        UniqueConstraint("id", "actor_kind", name="uq_user_identities_id_actor_kind"),
     )
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
@@ -660,6 +663,12 @@ class ControlImplementationRecord(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     concurrency_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    # ADR 0029 §7 (29.1c4a): database-controlled and immutable; always false before the
+    # Package 2 activation (trigger trg_implementation_provenance). Never part of a runtime
+    # INSERT or UPDATE (no column privilege); FetchedValue keeps the ORM from rendering it.
+    provenance_complete: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=FetchedValue()
+    )
 
     __mapper_args__ = {"version_id_col": concurrency_version}
 
@@ -714,6 +723,15 @@ class ImplementationResponsibilityRecord(Base):
         ),
         Index(
             "ix_implementation_responsibilities_implementation", "tenant_id", "implementation_id"
+        ),
+        # Parent key of fk_participation_events_responsibility (29.1c4a).
+        UniqueConstraint(
+            "tenant_id",
+            "id",
+            "implementation_id",
+            "kind",
+            "role",
+            name="uq_implementation_responsibilities_event_identity",
         ),
     )
 
@@ -913,6 +931,263 @@ class InformationSystemRecord(Base):
     concurrency_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
 
     __mapper_args__ = {"version_id_col": concurrency_version}
+
+
+class SystemJournalHeadRecord(Base):
+    """Participation journal head of one System (ADR 0029 §7; milestone 29.1c4a).
+
+    Owner-controlled: the runtime and provisioner roles have no privilege on this table.
+    Initialized by the database (``trg_system_journal_head_initialize``) in the same statement
+    as the System insert: ``legacy_gap`` at position 0 before the Package 2 activation.
+    ``coverage_origin`` is immutable history (complete capture present when the System was
+    created), not the effective coverage at a later cut-off.
+    """
+
+    __tablename__ = "system_journal_heads"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "system_id"],
+            ["information_systems.tenant_id", "information_systems.id"],
+            name="fk_system_journal_heads_system",
+            ondelete="RESTRICT",
+        ),
+        CheckConstraint("last_position >= 0", name="ck_system_journal_heads_position"),
+        CheckConstraint(
+            "coverage_origin IN ('legacy_gap', 'complete')",
+            name="ck_system_journal_heads_coverage_origin",
+        ),
+    )
+
+    tenant_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    system_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    last_position: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    coverage_origin: Mapped[str] = mapped_column(String(16), nullable=False)
+
+
+class ParticipationEventRecord(Base):
+    """Append-only structural participation fact (ADR 0029 §7; milestone 29.1c4a schema).
+
+    Owner-controlled and empty before the coordinated activation: no writer appends events
+    in 29.1c4a. Shape constraints mirror migration f3b8c2d6a9e4 (the migration is
+    authoritative); see ``docs/architecture/participation-journal.md``.
+    """
+
+    __tablename__ = "participation_events"
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id",
+            "system_id",
+            "system_position",
+            name="uq_participation_events_system_position",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "system_id"],
+            ["system_journal_heads.tenant_id", "system_journal_heads.system_id"],
+            name="fk_participation_events_head",
+            ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "implementation_id"],
+            ["control_implementations.tenant_id", "control_implementations.id"],
+            name="fk_participation_events_implementation",
+            ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            [
+                "tenant_id",
+                "responsibility_id",
+                "implementation_id",
+                "assignment_kind",
+                "assignment_role",
+            ],
+            [
+                "implementation_responsibilities.tenant_id",
+                "implementation_responsibilities.id",
+                "implementation_responsibilities.implementation_id",
+                "implementation_responsibilities.kind",
+                "implementation_responsibilities.role",
+            ],
+            name="fk_participation_events_responsibility",
+            ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "system_security_plan_id", "system_id"],
+            [
+                "system_security_plans.tenant_id",
+                "system_security_plans.id",
+                "system_security_plans.system_id",
+            ],
+            name="fk_participation_events_plan",
+            ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["actor_id", "actor_kind"],
+            ["user_identities.id", "user_identities.actor_kind"],
+            name="fk_participation_events_actor",
+            ondelete="RESTRICT",
+        ),
+        CheckConstraint(
+            "subject_type IN ('information_system', 'system_component', "
+            "'control_implementation', 'implementation_responsibility', "
+            "'system_security_plan', 'system_security_plan_implementation', "
+            "'assessment_plan', 'assessment_result')",
+            name="ck_participation_events_subject_type",
+        ),
+        CheckConstraint(
+            "operation IN ('insert', 'update', 'delete')", name="ck_participation_events_operation"
+        ),
+        CheckConstraint(
+            "event_category IN ('content', 'first_binding', 'responsibility', 'association')",
+            name="ck_participation_events_category",
+        ),
+        CheckConstraint(
+            "actor_kind IN ('human', 'technical')", name="ck_participation_events_actor_kind"
+        ),
+        CheckConstraint(
+            "operation_label ~ '^[a-z][a-z0-9_]*([.:][a-z][a-z0-9_]*)*$'",
+            name="ck_participation_events_operation_label",
+        ),
+        CheckConstraint(
+            "(system_id IS NULL) = (system_position IS NULL) "
+            "AND (system_position IS NULL OR system_position > 0)",
+            name="ck_participation_events_position",
+        ),
+        CheckConstraint(
+            "system_id IS NOT NULL OR (implementation_id IS NOT NULL AND subject_type IN "
+            "('control_implementation', 'implementation_responsibility'))",
+            name="ck_participation_events_routing",
+        ),
+        CheckConstraint(
+            "(event_category = 'content' AND subject_type IN ('information_system', "
+            "'system_component', 'control_implementation', 'system_security_plan', "
+            "'assessment_plan', 'assessment_result')) "
+            "OR (event_category = 'first_binding' AND subject_type = 'control_implementation' "
+            "AND operation = 'update') "
+            "OR (event_category = 'responsibility' "
+            "AND subject_type = 'implementation_responsibility' "
+            "AND operation IN ('insert', 'update')) "
+            "OR (event_category = 'association' "
+            "AND subject_type = 'system_security_plan_implementation' "
+            "AND operation IN ('insert', 'delete'))",
+            name="ck_participation_events_subject_category",
+        ),
+        CheckConstraint(
+            "CASE WHEN subject_type = 'control_implementation' "
+            "THEN implementation_id IS NOT NULL AND implementation_id = subject_id "
+            "WHEN subject_type IN ('implementation_responsibility', "
+            "'system_security_plan_implementation') THEN implementation_id IS NOT NULL "
+            "ELSE implementation_id IS NULL END",
+            name="ck_participation_events_implementation",
+        ),
+        CheckConstraint(
+            "subject_type <> 'information_system' "
+            "OR (system_id IS NOT NULL AND system_id = subject_id)",
+            name="ck_participation_events_system_subject",
+        ),
+        CheckConstraint(
+            "CASE WHEN subject_type = 'system_security_plan' "
+            "THEN system_security_plan_id IS NOT NULL AND system_security_plan_id = subject_id "
+            "WHEN subject_type = 'system_security_plan_implementation' "
+            "THEN system_security_plan_id IS NOT NULL "
+            "ELSE system_security_plan_id IS NULL END",
+            name="ck_participation_events_plan",
+        ),
+        CheckConstraint(
+            "CASE WHEN event_category = 'content' THEN changed_columns IS NOT NULL "
+            "AND coalesce(array_ndims(changed_columns), 1) = 1 "
+            "AND array_position(changed_columns, NULL) IS NULL "
+            "AND NOT changed_columns && "
+            "ARRAY['updated_at', 'updated_by', 'concurrency_version']::text[] "
+            "AND (cardinality(changed_columns) = 0 OR array_to_string(changed_columns, ',') "
+            "~ '^[a-z][a-z0-9_]*(,[a-z][a-z0-9_]*)*$') "
+            "AND (operation <> 'update' OR cardinality(changed_columns) > 0) "
+            "ELSE changed_columns IS NULL END",
+            name="ck_participation_events_changed_columns",
+        ),
+        CheckConstraint(
+            "CASE WHEN event_category = 'first_binding' "
+            "THEN binding_coverage IS NOT NULL AND binding_coverage IN ('complete', 'gap') "
+            "ELSE binding_coverage IS NULL END",
+            name="ck_participation_events_binding",
+        ),
+        CheckConstraint(
+            "CASE WHEN event_category = 'responsibility' "
+            "THEN responsibility_id IS NOT NULL AND responsibility_id = subject_id "
+            "AND responsibility_transition IS NOT NULL AND assignment_kind IS NOT NULL "
+            "AND assignment_role IS NOT NULL "
+            "AND assignment_kind IN ('accountable', 'responsible', 'participant') "
+            "AND (old_decision_state IS NULL "
+            "OR old_decision_state IN ('pending', 'confirmed', 'declined')) "
+            "AND (new_decision_state IS NULL "
+            "OR new_decision_state IN ('pending', 'confirmed', 'declined')) "
+            "ELSE responsibility_id IS NULL AND responsibility_transition IS NULL "
+            "AND assignment_kind IS NULL AND assignment_role IS NULL "
+            "AND assignee_user_id IS NULL AND old_decision_state IS NULL "
+            "AND new_decision_state IS NULL END",
+            name="ck_participation_events_responsibility",
+        ),
+        CheckConstraint(
+            "event_category <> 'responsibility' OR CASE responsibility_transition "
+            "WHEN 'created' THEN operation = 'insert' AND old_decision_state IS NULL "
+            "AND CASE WHEN assignee_user_id IS NULL THEN new_decision_state IS NULL "
+            "ELSE new_decision_state IS NOT NULL "
+            "AND new_decision_state IN ('pending', 'confirmed') END "
+            "WHEN 'confirmed' THEN operation = 'update' AND assignee_user_id IS NOT NULL "
+            "AND old_decision_state IS NOT NULL AND old_decision_state = 'pending' "
+            "AND new_decision_state IS NOT NULL AND new_decision_state = 'confirmed' "
+            "WHEN 'declined' THEN operation = 'update' AND assignee_user_id IS NOT NULL "
+            "AND old_decision_state IS NOT NULL AND old_decision_state = 'pending' "
+            "AND new_decision_state IS NOT NULL AND new_decision_state = 'declined' "
+            "WHEN 'removed' THEN operation = 'update' "
+            "AND old_decision_state IS NOT DISTINCT FROM new_decision_state "
+            "AND (assignee_user_id IS NULL) = (old_decision_state IS NULL) "
+            "ELSE false END",
+            name="ck_participation_events_responsibility_transition",
+        ),
+        Index(
+            "uq_participation_events_first_binding",
+            "tenant_id",
+            "implementation_id",
+            unique=True,
+            postgresql_where=text("event_category = 'first_binding'"),
+        ),
+        Index(
+            "uq_participation_events_association",
+            "tenant_id",
+            "subject_id",
+            "operation",
+            unique=True,
+            postgresql_where=text("event_category = 'association'"),
+        ),
+        Index("ix_participation_events_implementation", "tenant_id", "implementation_id"),
+        Index("ix_participation_events_actor", "actor_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    tenant_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    system_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
+    system_position: Mapped[int | None] = mapped_column(BigInteger)
+    implementation_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
+    subject_type: Mapped[str] = mapped_column(String(48), nullable=False)
+    subject_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    operation: Mapped[str] = mapped_column(String(8), nullable=False)
+    event_category: Mapped[str] = mapped_column(String(16), nullable=False)
+    actor_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    actor_kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    operation_label: Mapped[str] = mapped_column(String(128), nullable=False)
+    changed_columns: Mapped[list[str] | None] = mapped_column(ARRAY(Text))
+    binding_coverage: Mapped[str | None] = mapped_column(String(16))
+    responsibility_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
+    responsibility_transition: Mapped[str | None] = mapped_column(String(16))
+    assignment_kind: Mapped[str | None] = mapped_column(String(16))
+    assignment_role: Mapped[str | None] = mapped_column(String(255))
+    assignee_user_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
+    old_decision_state: Mapped[str | None] = mapped_column(String(16))
+    new_decision_state: Mapped[str | None] = mapped_column(String(16))
+    system_security_plan_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
+    occurred_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=FetchedValue()
+    )
 
 
 class ComponentDefinitionSnapshotRecord(Base):

@@ -94,6 +94,7 @@ _CRITICAL = [
     ("control_implementations", "revision_id"),
     ("control_implementations", "oscal_control_id"),
     ("control_implementations", "created_by"),
+    ("control_implementations", "provenance_complete"),
     ("profiles", "tenant_id"),
     ("profile_imports", "revision_id"),
     ("mapping_collections", "created_by"),
