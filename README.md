@@ -10,7 +10,7 @@ Its purpose is to reduce redundant work across data protection, information secu
 
 **Document an implementation once where appropriate; reuse relevant information across frameworks; assess each requirement independently in its own context.**
 
-![Collaborative OSCAL](./assets/Collaborative%20OSCAL%20Governance%20Framework.png)
+![Three teams independently assess the same documented multi-factor authentication setup.](./assets/collaborative-oscal-vision.svg)
 
 *Conceptual overview: shared safeguards and system information, separate assessments. Independent findings are supported in the data model; shared evidence management and fine-grained stakeholder authorization remain future work.*
 
