@@ -124,8 +124,8 @@ run only as triggers. Requirements for these and any future definer function: ow
 | `profiles` | SELECT, INSERT; UPDATE(title, document, updated_at, concurrency_version) | none |
 | `profile_imports` | SELECT, INSERT; UPDATE(position, active) | none |
 | `mapping_collections`, `component_definitions` | SELECT, INSERT, DELETE; UPDATE(document, updated_by, updated_at, concurrency_version) | none |
-| `system_journal_heads`, `participation_events` | none (owner-only; 29.1c4a, see [participation-journal.md](participation-journal.md)) | none |
-| `control_implementations` | SELECT; INSERT on every column except `provenance_complete` (29.1c4a); UPDATE(description, status, evidence_references, oscal_implementation_status, oscal_status_explanation, system_id¹, system_component_id¹, updated_by, updated_at, concurrency_version) | none |
+| `system_journal_heads`, `participation_events` | none (owner-only; 29.1c4a including correction `c6d4a8e2f0b1`, see [participation-journal.md](participation-journal.md)) | none |
+| `control_implementations` | SELECT; INSERT on every column except `provenance_complete`, `system_id` and `system_component_id` (29.1c4a; PO decision B: created unbound); UPDATE(description, status, evidence_references, oscal_implementation_status, oscal_status_explanation, system_id¹, system_component_id¹, updated_by, updated_at, concurrency_version) | none |
 | `information_systems` | SELECT, INSERT; UPDATE(name, description, system_boundary, system_ids, information_types, operational_status, status_remarks, security_sensitivity_level, updated_by, updated_at, concurrency_version) | none |
 | `system_components` | SELECT, INSERT; UPDATE(component, updated_by, updated_at, concurrency_version) | none |
 | `system_security_plans` | SELECT, INSERT; UPDATE(title, control_implementation_description, updated_by, updated_at, concurrency_version) | none |
@@ -140,7 +140,11 @@ run only as triggers. Requirements for these and any future definer function: ow
 these columns (NULL → value). Since 29.1c2 the trigger `trg_implementation_binding_write_once`
 enforces the ADR 0029 §9.5 write-once rule for every role (no substitution, no clearing); see
 [relational-integrity.md](relational-integrity.md). Existing triggers continue to protect
-implementation identity.
+implementation identity. Since 29.1c4a (PO decision B) these columns are UPDATE-only for the
+runtime: they are not insertable (even an explicit NULL is refused), the ORM omits them
+from INSERT (`FetchedValue`), and `trg_implementation_created_unbound` rejects a bound INSERT
+for every role, including the owner. Privilege reconciliation never restores the INSERT
+privilege.
 
 The allowlists were derived from the actual UPDATE statements of the application (statement
 log of the full separate-role suite plus code inventory), not from schema subtraction. The

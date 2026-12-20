@@ -67,11 +67,20 @@ association row, so the binding survives detach and a compatible reattach; attac
 of another System is rejected by the service (`system_mismatch`) and could not be persisted.
 Runtime keeps the narrow column UPDATE privilege needed for the legitimate first binding.
 
+**Unbound creation (29.1c4a, PO decision B, migration `c6d4a8e2f0b1`):** every implementation
+is created with `system_id` and `system_component_id` NULL. `trg_implementation_created_unbound`
+(BEFORE INSERT, all roles including the owner) rejects a populated System and/or component,
+and the runtime has no INSERT privilege on either column. The NULL → value UPDATE above is
+therefore the single, unambiguous first-binding transition; all UPDATE rules of this section
+are unchanged and existing bindings are not touched.
+
 The binding is the stable routing key for future participation routing (ADR 0029 §7): once an
 implementation is bound, its System never changes, so later journal events can be attributed
 to exactly one System head. No journal or participation history is written in this milestone
 (the journal schema follows in 29.1c4a without capture; see
-[participation-journal.md](participation-journal.md)).
+[participation-journal.md](participation-journal.md); its correction `c6d4a8e2f0b1` adds the
+parent key `uq_assessment_results_system (tenant_id, id, system_id)` for System-scoped
+Assessment Result references).
 
 ## Assessment type (§4, §9.6, §11)
 

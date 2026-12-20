@@ -646,8 +646,18 @@ class ControlImplementationRecord(Base):
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
     tenant_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
     organization_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
-    system_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
-    system_component_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
+    # PO decision B (29.1c4a, migration c6d4a8e2f0b1): every implementation is created
+    # unbound; the binding is a later write-once NULL->value UPDATE (SSP association).
+    # The runtime has no INSERT privilege on these columns and trigger
+    # trg_implementation_created_unbound rejects bound INSERTs for every role. FetchedValue
+    # (no DDL default; the column default stays NULL) keeps the ORM from rendering an
+    # explicit NULL for them in INSERT statements, which the column ACL would refuse.
+    system_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True), server_default=FetchedValue()
+    )
+    system_component_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True), server_default=FetchedValue()
+    )
     profile_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
     profile_import_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
     catalog_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
@@ -968,8 +978,8 @@ class ParticipationEventRecord(Base):
     """Append-only structural participation fact (ADR 0029 §7; milestone 29.1c4a schema).
 
     Owner-controlled and empty before the coordinated activation: no writer appends events
-    in 29.1c4a. Shape constraints mirror migration f3b8c2d6a9e4 (the migration is
-    authoritative); see ``docs/architecture/participation-journal.md``.
+    in 29.1c4a. Shape constraints mirror migrations f3b8c2d6a9e4 and c6d4a8e2f0b1 (the
+    migrations are authoritative); see ``docs/architecture/participation-journal.md``.
     """
 
     __tablename__ = "participation_events"
@@ -1098,15 +1108,22 @@ class ParticipationEventRecord(Base):
             "AND array_position(changed_columns, NULL) IS NULL "
             "AND NOT changed_columns && "
             "ARRAY['updated_at', 'updated_by', 'concurrency_version']::text[] "
-            "AND (cardinality(changed_columns) = 0 OR array_to_string(changed_columns, ',') "
-            "~ '^[a-z][a-z0-9_]*(,[a-z][a-z0-9_]*)*$') "
+            "AND (cardinality(changed_columns) = 0 OR (array_to_string(changed_columns, ',') "
+            "~ '^[a-z][a-z0-9_]*(,[a-z][a-z0-9_]*)*$' "
+            "AND string_to_array(array_to_string(changed_columns, ','), ',') = changed_columns "
+            # PO decision A (migration c6d4a8e2f0b1): a set, so no identifier twice. Elements
+            # are separator-free identifiers (previous terms), hence a repeated
+            # comma-delimited token in the delimited form is exactly a duplicate element.
+            "AND (',' || array_to_string(changed_columns, ',') || ',') "
+            "!~ ',([a-z][a-z0-9_]*),(.*,)?\\1,')) "
             "AND (operation <> 'update' OR cardinality(changed_columns) > 0) "
             "ELSE changed_columns IS NULL END",
             name="ck_participation_events_changed_columns",
         ),
         CheckConstraint(
             "CASE WHEN event_category = 'first_binding' "
-            "THEN binding_coverage IS NOT NULL AND binding_coverage IN ('complete', 'gap') "
+            "THEN system_id IS NOT NULL AND system_position IS NOT NULL "
+            "AND binding_coverage IS NOT NULL AND binding_coverage IN ('complete', 'gap') "
             "ELSE binding_coverage IS NULL END",
             name="ck_participation_events_binding",
         ),
@@ -1143,6 +1160,48 @@ class ParticipationEventRecord(Base):
             "AND (assignee_user_id IS NULL) = (old_decision_state IS NULL) "
             "ELSE false END",
             name="ck_participation_events_responsibility_transition",
+        ),
+        # Typed subject references (29.1c4a correction, migration c6d4a8e2f0b1): tenant- and
+        # System-scoped composite FKs to subjects without supported physical deletion.
+        ForeignKeyConstraint(
+            ["tenant_id", "system_id", "system_component_id"],
+            ["system_components.tenant_id", "system_components.system_id", "system_components.id"],
+            name="fk_participation_events_component",
+            ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "assessment_plan_id", "system_id"],
+            ["assessment_plans.tenant_id", "assessment_plans.id", "assessment_plans.system_id"],
+            name="fk_participation_events_assessment_plan",
+            ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "assessment_result_id", "system_id"],
+            [
+                "assessment_results.tenant_id",
+                "assessment_results.id",
+                "assessment_results.system_id",
+            ],
+            name="fk_participation_events_assessment_result",
+            ondelete="RESTRICT",
+        ),
+        CheckConstraint(
+            "CASE WHEN subject_type = 'system_component' "
+            "THEN system_component_id IS NOT NULL AND system_component_id = subject_id "
+            "ELSE system_component_id IS NULL END",
+            name="ck_participation_events_component",
+        ),
+        CheckConstraint(
+            "CASE WHEN subject_type = 'assessment_plan' "
+            "THEN assessment_plan_id IS NOT NULL AND assessment_plan_id = subject_id "
+            "ELSE assessment_plan_id IS NULL END",
+            name="ck_participation_events_assessment_plan",
+        ),
+        CheckConstraint(
+            "CASE WHEN subject_type = 'assessment_result' "
+            "THEN assessment_result_id IS NOT NULL AND assessment_result_id = subject_id "
+            "ELSE assessment_result_id IS NULL END",
+            name="ck_participation_events_assessment_result",
         ),
         Index(
             "uq_participation_events_first_binding",
@@ -1188,6 +1247,10 @@ class ParticipationEventRecord(Base):
     occurred_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=FetchedValue()
     )
+    # Typed subject references (c6d4a8e2f0b1): set to subject_id exactly for their subject type.
+    system_component_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
+    assessment_plan_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
+    assessment_result_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
 
 
 class ComponentDefinitionSnapshotRecord(Base):
@@ -1599,6 +1662,8 @@ class AssessmentResultRecord(Base):
             "assessment_plan_version_id",
             name="uq_assessment_results_plan_version",
         ),
+        # Parent key of fk_participation_events_assessment_result (29.1c4a correction).
+        UniqueConstraint("tenant_id", "id", "system_id", name="uq_assessment_results_system"),
         ForeignKeyConstraint(
             ["tenant_id", "system_id"],
             ["information_systems.tenant_id", "information_systems.id"],

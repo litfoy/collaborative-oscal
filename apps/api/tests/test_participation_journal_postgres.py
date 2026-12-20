@@ -63,6 +63,9 @@ pytestmark = [pytest.mark.integration, pytest.mark.database_roles]
 ALEMBIC_INI = Path(__file__).parents[3] / "alembic.ini"
 ASSIGNMENT_HEAD = "a7c3e9f1b5d2"
 JOURNAL_HEAD = "f3b8c2d6a9e4"
+# Forward structural integrity correction of the (unaccepted) foundation, including PO
+# decisions A (unique changed columns) and B (unbound implementation creation); head.
+INTEGRITY_HEAD = "c6d4a8e2f0b1"
 HEADS = "system_journal_heads"
 EVENTS = "participation_events"
 JOURNAL_TABLES = (HEADS, EVENTS)
@@ -79,6 +82,8 @@ FUNCTIONS = {
     "require_system_journal_head": False,
     "protect_participation_event": False,
     "protect_implementation_provenance": False,
+    "verify_participation_association": False,
+    "protect_implementation_created_unbound": False,
 }
 TRIGGERS = {
     ("information_systems", "trg_system_journal_head_initialize"),
@@ -87,7 +92,9 @@ TRIGGERS = {
     (HEADS, "trg_system_journal_head_required"),
     (EVENTS, "trg_participation_event_protect"),
     (EVENTS, "trg_participation_event_no_truncate"),
+    (EVENTS, "trg_participation_event_association"),
     ("control_implementations", "trg_implementation_provenance"),
+    ("control_implementations", "trg_implementation_created_unbound"),
 }
 PRE_ACTIVATION = "trg_system_journal_head_pre_activation"
 PROVENANCE = "trg_implementation_provenance"
@@ -221,6 +228,16 @@ class _Bases:
         self.graph = graph
         self.ids = graph.ids
         self.responsibility = _assignment(owner_engine, self.ids["implementation_id"])
+        # The runtime graph's actual SSP association (attach facts must describe an existing
+        # association exactly; trg_participation_event_association, c6d4a8e2f0b1).
+        with owner_engine.connect() as connection:
+            self.association_id = connection.execute(
+                text(
+                    "SELECT id FROM system_security_plan_implementations WHERE tenant_id = :t "
+                    "AND system_security_plan_id = :p AND implementation_id = :i"
+                ),
+                {"t": graph.tenant_id, "p": self.ids["ssp_id"], "i": self.ids["implementation_id"]},
+            ).scalar_one()
 
     def common(self, **overrides: Any) -> dict[str, Any]:
         values = {
@@ -283,7 +300,7 @@ class _Bases:
             system_position=4,
             implementation_id=self.ids["implementation_id"],
             subject_type="system_security_plan_implementation",
-            subject_id=uuid4(),
+            subject_id=self.association_id,
             operation="insert",
             event_category="association",
             operation_label="ssp.associate_implementation",
@@ -299,7 +316,9 @@ class _Bases:
 
 def test_f01_single_alembic_head_is_the_journal_foundation() -> None:
     script = ScriptDirectory.from_config(Config(str(ALEMBIC_INI)))
-    assert script.get_heads() == [JOURNAL_HEAD]
+    # The foundation is completed by its forward integrity correction (single head).
+    assert script.get_heads() == [INTEGRITY_HEAD]
+    assert script.get_revision(INTEGRITY_HEAD).down_revision == JOURNAL_HEAD
     assert script.get_revision(JOURNAL_HEAD).down_revision == ASSIGNMENT_HEAD
 
 
@@ -307,7 +326,7 @@ def test_f01_clean_installation_creates_the_expected_schema(db_engine: Engine) -
     with _isolated_schema(db_engine) as (connection, config, schema):
         command.upgrade(config, "head")
         assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == (
-            JOURNAL_HEAD
+            INTEGRITY_HEAD
         )
         columns = _columns(connection, schema)
         assert columns[HEADS] == ["tenant_id", "system_id", "last_position", "coverage_origin"]
@@ -980,7 +999,13 @@ SHAPE_CASES: dict[str, tuple[str, dict[str, Any], set[str]]] = {
     "assignment on content": ("common", {"assignment_kind": "accountable"}, {"responsibility"}),
     "unrouted System component": (
         "common",
-        {"system_id": None, "system_position": None, "subject_type": "system_component"},
+        {
+            "system_id": None,
+            "system_position": None,
+            "subject_type": "system_component",
+            "subject_id": "component",
+            "system_component_id": "component",
+        },
         {"routing"},
     ),
     "binding without coverage": ("binding", {"binding_coverage": None}, {"binding"}),
@@ -1046,6 +1071,7 @@ def test_f12_invalid_event_shapes_are_rejected(
         "random": uuid4(),
         "bound": graph.ids["implementation_id"],
         "ssp": graph.ids["ssp_id"],
+        "component": graph.ids["component_id"],
     }
     resolved = {
         key: substitutions.get(value, value) if isinstance(value, str) else value
@@ -1312,6 +1338,9 @@ def test_f16_f17_routines_are_owner_owned_safe_and_not_executable(owner_engine: 
     assert "public.control_implementations" in sources["protect_participation_event"]
     assert "public.implementation_responsibilities" in sources["protect_participation_event"]
     assert "public.information_systems" in sources["require_system_journal_head"]
+    association = sources["verify_participation_association"]
+    assert "public.system_security_plan_implementations" in association
+    assert "public.participation_events" in association
     assert executable == []
 
 
@@ -1485,6 +1514,9 @@ def test_f24_reapplied_privileges_keep_the_journal_contract_and_operations(
         ).scalar_one()
     assert table_insert is False
     assert insert_columns.pop("provenance_complete") is False
+    # PO decision B (c6d4a8e2f0b1): reconciliation never restores binding INSERT privileges.
+    assert insert_columns.pop("system_id") is False
+    assert insert_columns.pop("system_component_id") is False
     assert set(insert_columns.values()) == {True}
     assert journal == 0
     # Supported operations still work after reconciliation.

@@ -4,6 +4,9 @@
 """Database-independent checks of the explicit runtime privilege classification."""
 
 import pytest
+from sqlalchemy import DefaultClause, FetchedValue
+from sqlalchemy.dialects import postgresql
+from sqlalchemy.schema import CreateColumn
 
 from app.persistence import database_roles
 from app.persistence.database_roles import (
@@ -82,6 +85,31 @@ def test_identity_scope_and_provenance_columns_are_never_runtime_updatable(colum
     assert "source_provenance" in RUNTIME_TABLE_ACCESS["assessment_results"].protected_columns
     assert "assessment_type" in RUNTIME_TABLE_ACCESS["assessment_plans"].protected_columns
     assert "assessment_type" not in RUNTIME_TABLE_ACCESS["assessment_plans"].update_columns
+
+
+def test_implementations_are_created_unbound_but_remain_bindable() -> None:
+    # PO decision B (ADR 0029 29.1c4a, migration c6d4a8e2f0b1): no runtime INSERT of the
+    # binding or of provenance_complete; the write-once NULL->value binding stays updatable.
+    access = RUNTIME_TABLE_ACCESS["control_implementations"]
+    assert "INSERT" not in access.privileges
+    for column in ("system_id", "system_component_id", "provenance_complete"):
+        assert column not in access.insert_columns, column
+    assert {"system_id", "system_component_id"} <= set(access.update_columns)
+    assert "provenance_complete" in access.protected_columns
+    assert {"id", "tenant_id", "catalog_id", "revision_id", "oscal_control_id"} <= set(
+        access.insert_columns
+    )
+
+
+def test_implementation_binding_columns_are_never_rendered_by_orm_inserts() -> None:
+    # FetchedValue (no DDL default): the ORM omits an unset or None binding from INSERT
+    # instead of rendering an explicit NULL that the column ACL would refuse.
+    table = Base.metadata.tables["control_implementations"]
+    for column in ("system_id", "system_component_id", "provenance_complete"):
+        default = table.c[column].server_default
+        assert isinstance(default, FetchedValue) and not isinstance(default, DefaultClause)
+        ddl = str(CreateColumn(table.c[column]).compile(dialect=postgresql.dialect()))
+        assert "DEFAULT" not in ddl.upper(), ddl
 
 
 def test_column_classification_detects_unclassified_stale_and_duplicate_columns() -> None:

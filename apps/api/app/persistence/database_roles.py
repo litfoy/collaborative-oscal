@@ -211,15 +211,15 @@ RUNTIME_TABLE_ACCESS: Mapping[str, RuntimeTableAccess] = {
         TableClass.WORKING,
         _SELECT,
         # ADR 0029 §7/§8 (29.1c4a): no table-wide INSERT, so the database-controlled
-        # provenance_complete classification can never be supplied by the runtime. Every other
-        # column remains insertable exactly as before (including system_id and
-        # system_component_id: initially bound INSERT is not restricted in 29.1c4a).
+        # provenance_complete classification can never be supplied by the runtime.
+        # PO decision B (29.1c4a, migration c6d4a8e2f0b1): system_id and system_component_id
+        # are not insertable either — every implementation is created unbound and bound later
+        # by the write-once NULL->value UPDATE below. Trigger trg_implementation_created_unbound
+        # additionally rejects a bound INSERT for every role (defence in depth).
         insert_columns=(
             "id",
             "tenant_id",
             "organization_id",
-            "system_id",
-            "system_component_id",
             "profile_id",
             "profile_import_id",
             "catalog_id",

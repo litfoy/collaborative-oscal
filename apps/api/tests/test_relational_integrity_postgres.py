@@ -66,7 +66,7 @@ pytestmark = [pytest.mark.integration, pytest.mark.database_roles]
 
 PREVIOUS_HEAD = "c8d1e4f7a2b9"
 INTEGRITY_HEAD = "d9e2a6b4c1f8"
-CURRENT_HEAD = "f3b8c2d6a9e4"
+CURRENT_HEAD = "c6d4a8e2f0b1"
 FK_VIOLATION = "23503"
 CHECK_VIOLATION = "23514"
 NOT_NULL_VIOLATION = "23502"
