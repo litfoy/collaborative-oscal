@@ -10,7 +10,7 @@ Das Ziel ist, redundante Arbeit in Datenschutz, Informationssicherheit, KI-Siche
 
 **Umsetzungen dort, wo es sinnvoll ist, einmal dokumentieren, geeignete Informationen regelwerksübergreifend wiederverwenden und jede Anforderung im eigenen Kontext unabhängig bewerten.**
 
-![Collaborative OSCAL](./assets/Collaborative%20OSCAL%20Governance%20Framework.png)
+![Drei Teams prüfen unabhängig voneinander dieselbe dokumentierte Umsetzung der Mehrfaktor-Authentifizierung.](./assets/collaborative-oscal-vision.svg)
 
 *Konzeptioneller Überblick: gemeinsame Schutzmaßnahmen und Systeminformationen, getrennte Prüfungen. Unabhängige Feststellungen werden im Datenmodell unterstützt; eine gemeinsame Nachweisverwaltung und differenzierte Stakeholder-Berechtigungen sind noch geplant.*
 
