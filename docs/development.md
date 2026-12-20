@@ -285,10 +285,9 @@ npm --workspace apps/web run typecheck
 npm --workspace apps/web run test
 ```
 
-GitHub Actions runs linting and non-integration API tests on pushes and pull requests.
-PostgreSQL integration tests run only on pull requests, against a dedicated PostgreSQL
-service. Changes pushed directly to a branch without a pull request do not run the
-integration tests.
+GitHub Actions runs both the quick API checks and the PostgreSQL integration job on
+pushes and pull requests. The integration job bootstraps the roles on its dedicated
+PostgreSQL 17 service and runs `pytest -m integration --require-database-roles`.
 
 ### Verified integration baseline (2026-11-16)
 

@@ -69,7 +69,8 @@ api_test_cmd="cd '$ROOT_DIR/apps/api' && uv run pytest -ra"
 
 if [[ -n "${TEST_DATABASE_URL:-}" ]]; then
   echo "Detected TEST_DATABASE_URL; API integration tests will run."
-  api_test_cmd="cd '$ROOT_DIR/apps/api' && TEST_DATABASE_URL='$TEST_DATABASE_URL' uv run --locked pytest -ra"
+  export TEST_DATABASE_URL
+  api_test_cmd="cd '$ROOT_DIR/apps/api' && uv run --locked pytest -ra"
 else
   echo "TEST_DATABASE_URL is not set; API integration tests are expected to be skipped."
 fi
