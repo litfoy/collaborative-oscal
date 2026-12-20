@@ -20,7 +20,9 @@ def import_client(monkeypatch):
     app.dependency_overrides[catalog_import_routes.require_catalog_import] = (
         lambda: SimpleNamespace(tenant_id=tenant_id)
     )
-    monkeypatch.setattr(catalog_import_routes, "create_unit_of_work_factory", lambda: None)
+    monkeypatch.setattr(
+        catalog_import_routes, "_import_unit_of_work_factory", lambda context, catalog_id: None
+    )
     monkeypatch.setattr(
         catalog_import_routes, "get_settings", lambda: Settings(catalog_import_max_input_bytes=512)
     )

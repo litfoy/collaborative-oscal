@@ -55,6 +55,36 @@ display name and verified email, and timestamps. Its unique constraint on
 `(issuer, subject)` prevents account ambiguity across providers; email is not
 unique. External tokens and refresh tokens are never persisted.
 
+### Actor kind and identity assurance (ADR 0029, milestone 29.1c1)
+
+Every identity carries two closed classifications (migration `c8d1e4f7a2b9`):
+
+| Column | Values | Default | Meaning |
+|---|---|---|---|
+| `actor_kind` | `human`, `technical` | `human` | Immutable. Technical actors use only the reserved issuer `urn:collaborative-oscal:technical`. |
+| `identity_assurance` | `unattested`, `distinct`, `ambiguous` | `unattested` | Administrative input fact. Only `human` + `distinct` may later count as an attested distinct person. Technical actors are always `unattested`. |
+
+Database enforcement: CHECK constraints for both value sets, for technical ⇔ exact reserved
+issuer (human rows may not use the reserved issuer in any letter case) and for technical ⇒
+`unattested`; a `BEFORE UPDATE` trigger rejects any change of `id`, `issuer`, `subject` or
+`actor_kind` for every role, so a human/technical conversion is impossible. The runtime role
+can neither insert nor update `actor_kind`/`identity_assurance` (both protected columns), so
+new runtime-created identities are always `human`/`unattested`. No API, token claim or caller
+field sets or changes assurance, and nothing merges identities or attests distinctness
+automatically; changing assurance requires a future, explicit administrative procedure.
+
+Technical identities (future purposes `demo-seed`, `demo-provisioner`; none is created in
+29.1c1) cannot authenticate: tokens/claims with the reserved issuer (any case) are rejected
+with 401 before database access, the repository and `IdentityService` refuse to resolve them,
+and the demo authenticator requires the demo identity to be `human`. The OIDC issuer setting
+only accepts http(s) URLs, so the URN cannot be configured as an issuer.
+
+Identity resolution runs **outside** the installation gate on READ COMMITTED: a non-locking
+lookup; if missing, `INSERT … ON CONFLICT DO NOTHING` (concurrent first resolution yields one
+row) and re-read; if display name/email are unchanged no UPDATE is issued; otherwise a
+conditional UPDATE writes only `display_name`, `email`, `updated_at` of a human row.
+Classification is never written by resolution.
+
 `tenant_memberships` associates one identity with one tenant, a tenant-scoped
 role, and active/inactive status. A unique tenant/user constraint prevents
 duplicates; foreign keys protect tenant and identity integrity; check constraints

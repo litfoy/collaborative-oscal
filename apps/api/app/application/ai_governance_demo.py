@@ -12,7 +12,7 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 from collaborative_oscal_oscal.catalog_index import canonical_json_sha256
-from sqlalchemy import select, text
+from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -26,12 +26,19 @@ from app.application.component_definitions import (
 from app.application.implementations import ImplementationService
 from app.application.mappings import MappingService
 from app.application.system_security_plans import SystemSecurityPlanService
+from app.config import get_settings
 from app.domain.implementations import (
     ImplementationInformation,
     ImplementationStatus,
     OscalImplementationStatus,
 )
 from app.domain.mappings import MappingEntrySpec, MappingPairSpec
+from app.persistence.command_boundary import (
+    INSTALLATION_GATE_KEY,
+    CommandBoundary,
+    CommandLimits,
+    run_command,
+)
 from app.persistence.identity import SQLIdentityRepository
 from app.persistence.models import (
     CatalogControlIndexRecord,
@@ -51,7 +58,8 @@ from app.persistence.repositories import SQLAlchemyUnitOfWork
 
 SEED_NAME = "ai-governance-demo-v1"
 GOVERNANCE_COVERAGE_SEED_NAME = "ai-governance-demo-governance-coverage-v1"
-SEED_LOCK_KEY = 8188815197680786
+#: The seed uses the shared installation gate, not a secondary seed key.
+SEED_LOCK_KEY = INSTALLATION_GATE_KEY
 SYSTEM_NAME = "Agentic AI Development Platform"
 GOVERNANCE_COVERAGE_SYSTEM_NAME = "EU AI Act Coverage Sandbox"
 GOVERNANCE_COVERAGE_MAPPING_TITLE = "EU AI Act to NIST GenAI mapping (unreviewed AI-assisted demo)"
@@ -108,9 +116,42 @@ def seed_ai_governance_demo(
     eu_ai_act_catalog_path: Path,
     mapping_draft_path: Path,
 ) -> AIGovernanceDemoSeedResult:
-    with session_factory.begin() as session:
+    """Apply the demo seed as one atomic, gated batch command (ADR 0029 10).
+
+    The outer :class:`CommandBoundary` takes the installation gate first; nested services
+    and units of work join its connection through savepoints and only re-enter the gate
+    (re-entrant for the owning backend). Known deadlock/serialization rollbacks rerun the
+    whole idempotent seed with a fresh Session.
+    """
+    limits = CommandLimits.batch(get_settings())
+    boundary = CommandBoundary(session_factory, limits, operation="seed.ai_governance_demo")
+    return run_command(
+        lambda: _seed_ai_governance_demo_once(
+            boundary,
+            tenant_id=tenant_id,
+            actor_id=actor_id,
+            catalog_path=catalog_path,
+            catalog_provenance_path=catalog_provenance_path,
+            eu_ai_act_catalog_path=eu_ai_act_catalog_path,
+            mapping_draft_path=mapping_draft_path,
+        ),
+        limits=limits,
+        name="seed.ai_governance_demo",
+    )
+
+
+def _seed_ai_governance_demo_once(
+    boundary: CommandBoundary,
+    *,
+    tenant_id: UUID,
+    actor_id: UUID,
+    catalog_path: Path,
+    catalog_provenance_path: Path,
+    eu_ai_act_catalog_path: Path,
+    mapping_draft_path: Path,
+) -> AIGovernanceDemoSeedResult:
+    with boundary.transaction() as session:
         connection = session.connection()
-        connection.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": SEED_LOCK_KEY})
         _validate_seed_context(session, tenant_id, actor_id)
 
         scoped_factory = sessionmaker(

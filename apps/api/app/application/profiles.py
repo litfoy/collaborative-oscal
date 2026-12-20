@@ -17,6 +17,7 @@ from sqlalchemy.orm.exc import StaleDataError
 from app.domain.catalogs.read_models import Page
 from app.domain.errors import EntityNotFoundError
 from app.domain.profiles.models import Profile, ProfileImport
+from app.persistence.command_boundary import gated_session
 from app.persistence.models import (
     CatalogControlIndexRecord,
     CatalogRevisionRecord,
@@ -64,7 +65,7 @@ class ProfileService:
     ) -> Profile:
         now = datetime.now(UTC)
         profile_id = uuid4()
-        with self._session_scope() as session:
+        with gated_session(self._session_scope) as session:
             if imports is None:
                 if catalog_id is None or revision_id is None or control_ids is None:
                     raise InvalidProfileSelection("A catalog source is required.")
@@ -123,7 +124,7 @@ class ProfileService:
         imports: Sequence[ProfileImport] | None = None,
     ) -> Profile:
         try:
-            with self._session_scope() as session:
+            with gated_session(self._session_scope) as session:
                 repository = SQLProfileRepository(session)
                 existing = repository.get(tenant_id, profile_id, lock=True)
                 if existing is None:
@@ -252,13 +253,11 @@ class ProfileService:
         session: Session, tenant_id: UUID, catalog_id: UUID, revision_id: UUID
     ) -> CatalogRevisionRecord:
         revision = session.scalar(
-            select(CatalogRevisionRecord)
-            .where(
+            select(CatalogRevisionRecord).where(
                 CatalogRevisionRecord.tenant_id == tenant_id,
                 CatalogRevisionRecord.catalog_id == catalog_id,
                 CatalogRevisionRecord.id == revision_id,
             )
-            .with_for_update()
         )
         if revision is None:
             raise EntityNotFoundError("Catalog revision not found.")

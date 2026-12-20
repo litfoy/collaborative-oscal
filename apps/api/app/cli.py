@@ -3,6 +3,7 @@
 
 import argparse
 import logging
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
@@ -31,7 +32,18 @@ from app.authentication.demo import (
 )
 from app.config import get_settings
 from app.domain.errors import EntityNotFoundError
-from app.persistence.database import create_session_factory, create_unit_of_work_factory
+from app.persistence.command_boundary import (
+    CommandBoundary,
+    CommandError,
+    CommandLimits,
+    run_command,
+)
+from app.persistence.database import (
+    create_batch_command_boundary,
+    create_session_factory,
+    create_unit_of_work_factory,
+    read_scope,
+)
 from app.persistence.identity import SQLIdentityRepository, SQLMembershipRepository
 from app.persistence.models import TenantMembershipRecord, TenantRecord, UserIdentityRecord
 
@@ -81,11 +93,26 @@ def _default_eu_nist_mapping_draft_path() -> Path:
     )
 
 
+def _run_batch_command[T](boundary: CommandBoundary, operation: Callable[[], T]) -> T:
+    """Whole-command bounded retry of known deadlock/serialization rollbacks only."""
+    return run_command(operation, limits=boundary.limits, name=boundary.operation)
+
+
 def _bootstrap_demo() -> None:
     if get_settings().auth_mode != "demo":
         raise ValueError("bootstrap-demo requires AUTH_MODE=demo.")
     now = datetime.now(UTC)
-    with create_session_factory().begin() as session:
+    boundary = create_batch_command_boundary("cli.bootstrap_demo", create_session_factory())
+    _run_batch_command(boundary, lambda: _bootstrap_demo_once(boundary, now))
+    logger.info(
+        "demo_workspace_bootstrapped tenant_id=%s user_identity_id=%s",
+        DEMO_TENANT_ID,
+        DEMO_USER_ID,
+    )
+
+
+def _bootstrap_demo_once(boundary: CommandBoundary, now: datetime) -> None:
+    with boundary.transaction() as session:
         for model, values in (
             (TenantRecord, dict(id=DEMO_TENANT_ID, name=DEMO_TENANT_NAME, slug=DEMO_TENANT_SLUG)),
             (
@@ -120,11 +147,6 @@ def _bootstrap_demo() -> None:
                     raise ValueError("Demo bootstrap conflicts with an existing record.")
         if not demo_state_valid(session):
             raise ValueError("Demo bootstrap conflicts with existing identity or authorization.")
-    logger.info(
-        "demo_workspace_bootstrapped tenant_id=%s user_identity_id=%s",
-        DEMO_TENANT_ID,
-        DEMO_USER_ID,
-    )
 
 
 def _bootstrap_tenant_admin(
@@ -139,7 +161,28 @@ def _bootstrap_tenant_admin(
     if not subject or len(subject) > 255:
         raise ValueError("The external subject must be between 1 and 255 characters.")
 
-    with create_session_factory().begin() as session:
+    boundary = create_batch_command_boundary("cli.bootstrap_admin", create_session_factory())
+    identity_id, membership_id = _run_batch_command(
+        boundary,
+        lambda: _bootstrap_tenant_admin_once(
+            boundary, issuer=issuer, subject=subject, tenant_id=tenant_id
+        ),
+    )
+
+    logger.info(
+        "tenant_admin_membership_bootstrapped tenant_id=%s user_identity_id=%s membership_id=%s",
+        tenant_id,
+        identity_id,
+        membership_id,
+        extra={"audit_event": "tenant_admin_membership_bootstrapped"},
+    )
+    return identity_id, membership_id
+
+
+def _bootstrap_tenant_admin_once(
+    boundary: CommandBoundary, *, issuer: str, subject: str, tenant_id: UUID
+) -> tuple[UUID, UUID]:
+    with boundary.transaction() as session:
         if session.get(TenantRecord, tenant_id) is None:
             raise ValueError("The selected tenant does not exist.")
         identity = IdentityService(SQLIdentityRepository(session)).resolve_identity(
@@ -154,19 +197,15 @@ def _bootstrap_tenant_admin(
             role="tenant_admin",
             status="active",
         )
-
-    logger.info(
-        "tenant_admin_membership_bootstrapped tenant_id=%s user_identity_id=%s membership_id=%s",
-        tenant_id,
-        identity.id,
-        membership.id,
-        extra={"audit_event": "tenant_admin_membership_bootstrapped"},
-    )
     return identity.id, membership.id
 
 
 def _create_tenant(*, name: str, slug: str) -> UUID:
-    return GrcService(create_unit_of_work_factory()).create_tenant(name, slug).id
+    service = GrcService(create_unit_of_work_factory())
+    limits = CommandLimits.batch(get_settings())
+    return run_command(
+        lambda: service.create_tenant(name, slug).id, limits=limits, name="cli.create_tenant"
+    )
 
 
 def _import_catalog(
@@ -177,15 +216,22 @@ def _import_catalog(
     target_catalog_id: UUID | None,
 ) -> CatalogImportResult:
     # Operator-run local provisioning; uses the same validating service as any import.
+    # The file is read once, before any gated transaction; every attempt reuses the bytes.
+    content = path.read_bytes()
     service = CatalogImportService(
         create_unit_of_work_factory(),
         max_input_bytes=get_settings().catalog_import_max_input_bytes,
     )
-    return service.import_catalog(
-        tenant_id,
-        path.read_bytes(),
-        metadata=metadata,
-        target_catalog_id=target_catalog_id,
+    limits = CommandLimits.batch(get_settings())
+    return run_command(
+        lambda: service.import_catalog(
+            tenant_id,
+            content,
+            metadata=metadata,
+            target_catalog_id=target_catalog_id,
+        ),
+        limits=limits,
+        name="cli.import_catalog",
     )
 
 
@@ -223,7 +269,7 @@ def _seed_ai_governance_demo_local(
 ) -> str:
     if get_settings().auth_mode != "demo":
         raise ValueError("seed-ai-governance-demo-local requires AUTH_MODE=demo.")
-    with create_session_factory().begin() as session:
+    with read_scope(create_session_factory())() as session:
         if not demo_state_valid(session):
             raise ValueError("Demo bootstrap conflicts with existing identity or authorization.")
     return _seed_ai_governance_demo(
@@ -332,7 +378,7 @@ def main() -> None:
     if arguments.command == "bootstrap-demo":
         try:
             _bootstrap_demo()
-        except ValueError as exc:
+        except (ValueError, CommandError) as exc:
             parser.error(str(exc))
         print(f"Demo workspace {DEMO_TENANT_ID} is ready.")
     elif arguments.command == "bootstrap-admin":
@@ -343,7 +389,7 @@ def main() -> None:
                 subject=arguments.subject,
                 tenant_id=arguments.tenant_id,
             )
-        except ValueError as exc:
+        except (ValueError, CommandError) as exc:
             parser.error(str(exc))
         print(f"Identity {identity_id} assigned tenant-admin membership {membership_id}.")
     elif arguments.command == "create-tenant":
@@ -369,7 +415,7 @@ def main() -> None:
             for error in exc.result.errors:
                 print(f"error: {error.code} {error.path or '-'}: {error.message}")
             parser.exit(1, "Catalog validation failed.\n")
-        except (EntityNotFoundError, OSError, ValueError) as exc:
+        except (EntityNotFoundError, OSError, ValueError, CommandError) as exc:
             parser.error(str(exc))
         outcome = "created" if result.created else "already present"
         print(
@@ -386,7 +432,7 @@ def main() -> None:
                 eu_ai_act_catalog_path=arguments.eu_ai_act_catalog_file,
                 mapping_draft_path=arguments.mapping_draft_file,
             )
-        except (OSError, ValueError, EntityNotFoundError, RuntimeError) as exc:
+        except (OSError, ValueError, EntityNotFoundError, RuntimeError, CommandError) as exc:
             parser.error(str(exc))
         print(message)
     elif arguments.command == "seed-ai-governance-demo-local":
@@ -397,7 +443,7 @@ def main() -> None:
                 eu_ai_act_catalog_path=arguments.eu_ai_act_catalog_file,
                 mapping_draft_path=arguments.mapping_draft_file,
             )
-        except (OSError, ValueError, EntityNotFoundError, RuntimeError) as exc:
+        except (OSError, ValueError, EntityNotFoundError, RuntimeError, CommandError) as exc:
             parser.error(str(exc))
         print(message)
 

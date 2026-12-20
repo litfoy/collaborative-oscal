@@ -48,6 +48,16 @@ class Settings(BaseSettings):
         ge=1,
         le=100 * 1024 * 1024,
     )
+    # Bounded command execution (ADR 0029 §10, D8). Interactive API commands:
+    command_gate_timeout_ms: int = Field(default=10_000, ge=100, le=600_000)
+    command_lock_timeout_ms: int = Field(default=5_000, ge=100, le=600_000)
+    command_statement_timeout_ms: int = Field(default=30_000, ge=1_000, le=3_600_000)
+    command_transaction_timeout_ms: int = Field(default=120_000, ge=1_000, le=3_600_000)
+    command_max_attempts: int = Field(default=3, ge=1, le=5)
+    # Operator CLI and seed commands (larger atomic batches, no interactive client waiting):
+    batch_command_gate_timeout_ms: int = Field(default=120_000, ge=100, le=3_600_000)
+    batch_command_statement_timeout_ms: int = Field(default=300_000, ge=1_000, le=3_600_000)
+    batch_command_transaction_timeout_ms: int = Field(default=1_800_000, ge=1_000, le=7_200_000)
 
     @field_validator("oidc_issuer_url", "oidc_jwks_url")
     @classmethod
@@ -100,6 +110,27 @@ class Settings(BaseSettings):
     def validate_page_sizes(self) -> Settings:
         if self.api_page_size_default > self.api_page_size_max:
             raise ValueError("API_PAGE_SIZE_DEFAULT must not exceed API_PAGE_SIZE_MAX.")
+        return self
+
+    @model_validator(mode="after")
+    def validate_command_bounds(self) -> Settings:
+        for gate, statement, transaction in (
+            (
+                self.command_gate_timeout_ms,
+                self.command_statement_timeout_ms,
+                self.command_transaction_timeout_ms,
+            ),
+            (
+                self.batch_command_gate_timeout_ms,
+                self.batch_command_statement_timeout_ms,
+                self.batch_command_transaction_timeout_ms,
+            ),
+        ):
+            if not (gate < statement <= transaction and self.command_lock_timeout_ms < statement):
+                raise ValueError(
+                    "Command timeouts must satisfy gate < statement <= transaction and "
+                    "lock < statement."
+                )
         return self
 
     @model_validator(mode="after")

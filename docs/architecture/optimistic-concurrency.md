@@ -76,6 +76,7 @@ This section explains the required transaction pattern and why it is structured 
 1. **Preserve existing pessimistic locks for mutation entry points**
    - Continue using tenant-scoped row locking for aggregate fetches in mutating paths (`with_for_update`).
    - References: `_get_plan(..., lock=True)` and `_get_result(..., lock=True)` call sites in update/publish methods.
+   - Since ADR 0029 milestone 29.1b every mutation runs inside a command transaction that takes the installation write gate first; aggregate row locks and token checks are unchanged. Retries after a confirmed deadlock/serialization rollback reuse the original `expected_version`. See `docs/architecture/command-transactions.md`.
 
 2. **Use explicit token checks and mapper versioning as complementary controls**
    - Explicit checks reject stale clients early with deterministic conflict details.

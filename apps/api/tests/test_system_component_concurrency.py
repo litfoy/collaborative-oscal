@@ -22,6 +22,7 @@ from app.application.system_security_plans import (
 )
 from app.persistence.identity import SQLIdentityRepository, SQLMembershipRepository
 from app.persistence.models import InformationSystemRecord, SystemComponentRecord
+from tests.concurrency_harness import other_backend_pid, record_backend_pid
 
 pytestmark = pytest.mark.integration
 
@@ -449,7 +450,7 @@ def test_system_and_component_updates_block_concurrent_transactions(
     def _attempt_system(worker: str) -> dict[str, object]:
         with session_factory.begin() as thread_session:
             with state_lock:
-                backend_pids[worker] = _backend_pid(thread_session)
+                record_backend_pid(thread_session, backend_pids, worker)
             concurrent_service = SystemSecurityPlanService(lambda: _bound_scope(thread_session))
             release.wait(timeout=5)
             return concurrent_service.update_system(
@@ -474,7 +475,7 @@ def test_system_and_component_updates_block_concurrent_transactions(
             assert winner_holding_lock.wait(timeout=5)
             winner = winner_pid["value"]
             assert winner is not None
-            blocked = next(pid for pid in backend_pids.values() if pid != winner)
+            blocked = other_backend_pid(backend_pids, winner)
             _assert_blocked_by(session_factory, blocked_pid=blocked, blocker_pid=winner)
         finally:
             gate_release.set()
@@ -531,7 +532,7 @@ def test_system_and_component_updates_block_concurrent_transactions(
     def _attempt_component(worker: str) -> dict[str, object]:
         with session_factory.begin() as thread_session:
             with state_lock:
-                backend_pids[worker] = _backend_pid(thread_session)
+                record_backend_pid(thread_session, backend_pids, worker)
             concurrent_service = SystemSecurityPlanService(lambda: _bound_scope(thread_session))
             release.wait(timeout=5)
             return concurrent_service.update_component(
@@ -557,7 +558,7 @@ def test_system_and_component_updates_block_concurrent_transactions(
             assert winner_holding_lock.wait(timeout=5)
             winner = winner_pid["value"]
             assert winner is not None
-            blocked = next(pid for pid in backend_pids.values() if pid != winner)
+            blocked = other_backend_pid(backend_pids, winner)
             _assert_blocked_by(session_factory, blocked_pid=blocked, blocker_pid=winner)
         finally:
             gate_release.set()

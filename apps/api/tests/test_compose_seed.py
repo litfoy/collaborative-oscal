@@ -11,6 +11,12 @@ from uuid import UUID, uuid4
 import pytest
 from sqlalchemy import delete, func, insert, select, text
 
+from app.config import Settings
+from app.persistence.command_boundary import (
+    CommandLimits,
+    acquire_installation_gate,
+    configure_command_transaction,
+)
 from app.persistence.models import (
     CatalogControlIndexRecord,
     CatalogGroupIndexRecord,
@@ -39,6 +45,10 @@ def seed_context(db_engine, monkeypatch):
     monkeypatch.setattr(seed, "get_settings", lambda: SimpleNamespace(auth_mode="demo"))
     with db_engine.connect() as connection:
         transaction = connection.begin()
+        # seed_catalog requires a gated command transaction (ADR 0029 29.1b).
+        limits = CommandLimits.batch(Settings(_env_file=None))
+        configure_command_transaction(connection, limits)
+        acquire_installation_gate(connection, limits, operation="test.compose_seed")
         now = datetime.now(UTC)
         connection.execute(
             insert(TenantRecord).values(
@@ -61,6 +71,7 @@ def catalog_count(connection, tenant_id):
     )
 
 
+@pytest.mark.integration
 def test_seed_is_idempotent_and_does_not_restore_removed_catalog(seed_context):
     connection, tenant_id = seed_context
     assert seed.seed_catalog(connection, CATALOG)
@@ -87,6 +98,7 @@ def test_seed_is_idempotent_and_does_not_restore_removed_catalog(seed_context):
     assert catalog_count(connection, tenant_id) == 0
 
 
+@pytest.mark.integration
 def test_failed_seed_rolls_back_catalog_and_marker(seed_context, monkeypatch):
     connection, tenant_id = seed_context
     original = seed.CatalogImportService.import_catalog

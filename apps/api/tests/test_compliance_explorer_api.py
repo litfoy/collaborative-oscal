@@ -76,6 +76,13 @@ def _insert_implementation(
     organization_id: UUID | None = None,
     oscal_implementation_status: str | None = None,
 ) -> UUID:
+    """Create an implementation unbound and, when requested, establish its first binding.
+
+    Mirrors the supported lifecycle (PO decision B, ADR 0029 29.1c4a): an implementation is
+    always created unbound (trigger ``trg_implementation_created_unbound``), and the System /
+    component binding is a separate write-once NULL->value transition with a token bump, as
+    performed by ``SystemSecurityPlanService.associate_implementation``.
+    """
     implementation_id = uuid4()
     now = datetime.now(UTC)
     with session_factory.begin() as session:
@@ -84,8 +91,6 @@ def _insert_implementation(
                 id=implementation_id,
                 tenant_id=tenant_id,
                 organization_id=organization_id,
-                system_id=system_id,
-                system_component_id=system_component_id,
                 profile_id=profile_id,
                 profile_import_id=profile_import_id,
                 catalog_id=catalog_id,
@@ -103,6 +108,14 @@ def _insert_implementation(
                 concurrency_version=1,
             )
         )
+    if system_id is not None or system_component_id is not None:
+        with session_factory.begin() as session:
+            record = session.get(ControlImplementationRecord, implementation_id)
+            assert record is not None and record.system_id is None
+            record.system_id = system_id
+            record.system_component_id = system_component_id
+            record.updated_by = actor_id
+            record.updated_at = datetime.now(UTC)
     return implementation_id
 
 
@@ -486,10 +499,7 @@ def test_compliance_explorer_returns_deduplicated_projection_with_provenance(
     ordered_references = [_reference(item) for item in body["items"]]
     assert ordered_references == sorted(ordered_references)
 
-    by_reference = {
-        _reference(item): item
-        for item in body["items"]
-    }
+    by_reference = {_reference(item): item for item in body["items"]}
     ac1_rev1 = by_reference[
         next(
             ref
@@ -558,9 +568,7 @@ def test_compliance_explorer_returns_deduplicated_projection_with_provenance(
     assert ir1_rev1["implementations"] == []
 
     flattened_impl_ids = {
-        implementation["id"]
-        for item in body["items"]
-        for implementation in item["implementations"]
+        implementation["id"] for item in body["items"] for implementation in item["implementations"]
     }
     assert str(explorer_world.impl_ids["ir1_without_system"]) not in flattened_impl_ids
     assert str(explorer_world.impl_ids["ac1_other_system"]) not in flattened_impl_ids
@@ -675,9 +683,7 @@ def test_compliance_explorer_pagination_is_stable_and_reports_total(client, expl
     ]
 
     index_with_implementation = next(
-        index
-        for index, item in enumerate(full_body["items"])
-        if item["implementations"]
+        index for index, item in enumerate(full_body["items"]) if item["implementations"]
     )
     paged_one = client.get(
         path,
@@ -686,9 +692,10 @@ def test_compliance_explorer_pagination_is_stable_and_reports_total(client, expl
     )
     assert paged_one.status_code == 200
     paged_item = paged_one.json()["items"][0]
-    assert paged_item["implementations"] == full_body["items"][index_with_implementation][
-        "implementations"
-    ]
+    assert (
+        paged_item["implementations"]
+        == full_body["items"][index_with_implementation]["implementations"]
+    )
 
     empty_page = client.get(
         path,
@@ -788,7 +795,3 @@ def test_compliance_explorer_honors_multi_import_reorder_and_deactivation(
             "profile_import_id": str(second_import.id),
         }
     ]
-
-
-
-

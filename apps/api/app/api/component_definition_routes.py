@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response, st
 from fastapi.responses import JSONResponse
 
 from app.api.catalog_schemas import ErrorResponse
+from app.api.commands import run_api_command, tenant_command_boundary
 from app.api.component_definition_schemas import (
     ComponentDefinitionCreateRequest,
     ComponentDefinitionPage,
@@ -29,7 +30,7 @@ from app.application.component_definitions import (
 from app.config import get_settings
 from app.domain.errors import EntityNotFoundError
 from app.domain.identity.models import AuthorizedTenantContext, Permission
-from app.persistence.database import create_session_factory
+from app.persistence.database import create_session_factory, read_scope
 
 router = APIRouter(prefix="/api/v1")
 logger = logging.getLogger("app.component_definition_diagnostics")
@@ -53,10 +54,19 @@ ComponentId = Annotated[UUID, Path(description="Stable internal component identi
 
 
 def get_component_definition_service() -> ComponentDefinitionService:
-    return ComponentDefinitionService(lambda: create_session_factory().begin())
+    return ComponentDefinitionService(read_scope(create_session_factory()))
+
+
+def get_component_definition_commands(context: WriteContext) -> ComponentDefinitionService:
+    return ComponentDefinitionService(
+        tenant_command_boundary(
+            context, Permission.CATALOG_WRITE, "component_definitions", create_session_factory()
+        )
+    )
 
 
 Service = Annotated[ComponentDefinitionService, Depends(get_component_definition_service)]
+Commands = Annotated[ComponentDefinitionService, Depends(get_component_definition_commands)]
 
 
 def _not_found(error: EntityNotFoundError) -> HTTPException:
@@ -124,17 +134,21 @@ def list_component_definitions(
 )
 def create_component_definition(
     context: WriteContext,
-    service: Service,
+    service: Commands,
     request: ComponentDefinitionCreateRequest,
 ) -> ComponentDefinitionResponse:
     try:
-        definition = service.create(
-            context.tenant_id,
-            context.membership.user_id,
-            request.title,
-            request.type,
-            request.description,
-            [item.to_domain() for item in request.requirements],
+        requirements = [item.to_domain() for item in request.requirements]
+        definition = run_api_command(
+            "component_definitions.create",
+            lambda: service.create(
+                context.tenant_id,
+                context.membership.user_id,
+                request.title,
+                request.type,
+                request.description,
+                requirements,
+            ),
         )
     except EntityNotFoundError as error:
         raise _not_found(error) from error
@@ -175,18 +189,22 @@ def get_component_definition(
 )
 def update_component_definition(
     context: WriteContext,
-    service: Service,
+    service: Commands,
     document_id: DocumentId,
     request: ComponentDefinitionUpdateRequest,
 ) -> ComponentDefinitionResponse:
     try:
-        definition = service.update(
-            context.tenant_id,
-            context.membership.user_id,
-            document_id,
-            request.expected_version,
-            request.title,
-            [item.to_domain() for item in request.components],
+        components = [item.to_domain() for item in request.components]
+        definition = run_api_command(
+            "component_definitions.update",
+            lambda: service.update(
+                context.tenant_id,
+                context.membership.user_id,
+                document_id,
+                request.expected_version,
+                request.title,
+                components,
+            ),
         )
     except EntityNotFoundError as error:
         raise _not_found(error) from error
@@ -215,15 +233,18 @@ def update_component_definition(
 )
 def delete_component_definition(
     context: WriteContext,
-    service: Service,
+    service: Commands,
     document_id: DocumentId,
     expected_version: int = Query(ge=1),
 ) -> Response:
     try:
-        service.delete(
-            context.tenant_id,
-            document_id,
-            expected_version=expected_version,
+        run_api_command(
+            "component_definitions.delete",
+            lambda: service.delete(
+                context.tenant_id,
+                document_id,
+                expected_version=expected_version,
+            ),
         )
     except EntityNotFoundError as error:
         raise _not_found(error) from error
@@ -246,18 +267,21 @@ def delete_component_definition(
 )
 def delete_component(
     context: WriteContext,
-    service: Service,
+    service: Commands,
     document_id: DocumentId,
     component_id: ComponentId,
     expected_version: int = Query(ge=1),
 ) -> ComponentDefinitionResponse | Response:
     try:
-        updated = service.delete_component(
-            context.tenant_id,
-            context.membership.user_id,
-            document_id,
-            component_id,
-            expected_version=expected_version,
+        updated = run_api_command(
+            "component_definitions.delete_component",
+            lambda: service.delete_component(
+                context.tenant_id,
+                context.membership.user_id,
+                document_id,
+                component_id,
+                expected_version=expected_version,
+            ),
         )
     except EntityNotFoundError as error:
         raise _not_found(error) from error

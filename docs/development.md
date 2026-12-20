@@ -199,7 +199,14 @@ uv run ruff check .
 
 PostgreSQL integration tests require a dedicated PostgreSQL database whose name ends
 with `_test`; they never use SQLite. Prefer an isolated, disposable PostgreSQL
-instance, separate from the demo database and its volumes:
+instance, separate from the demo database and its volumes.
+
+Application writes run as gated command transactions (ADR 0029 milestone 29.1b; see
+`docs/architecture/command-transactions.md`). Direct service calls in tests must start on a
+fresh transaction (for example `ServiceClass(session_factory.begin)`); a service write on a
+transaction that already executed SQL, or joined to a caller connection that does not hold
+the installation gate, is rejected with `UnsupportedTransactionContext`. The command bounds
+are configurable through `COMMAND_*` and `BATCH_COMMAND_*` environment variables.
 
 ```sh
 docker run --rm --name collaborative-oscal-integration-test \
@@ -245,14 +252,30 @@ export TEST_DATABASE_OWNER_URL=postgresql+psycopg://oscal_owner:owner-test-only-
 export TEST_DATABASE_RUNTIME_URL=postgresql+psycopg://oscal_runtime:runtime-test-only-002@$DB
 export TEST_DATABASE_PROVISIONER_URL=postgresql+psycopg://oscal_provisioner:provisioner-test-only-3@$DB
 export TEST_DATABASE_URL=$TEST_DATABASE_OWNER_URL   # transitional fixtures for existing tests
+# Cluster-level bootstrap and role/ACL contamination tests (superuser of THIS disposable cluster):
+export TEST_DATABASE_ADMIN_URL=postgresql+psycopg://postgres:admin-test-only@$DB
 uv run --locked pytest -ra --require-database-roles
 ```
 
 With role URLs configured, migrations always run as `oscal_owner` and privileges are
-applied before any test. `--require-database-roles` turns missing role configuration
-into failures instead of skips; use it for every acceptance run. Existing integration
-tests still use the single transitional `TEST_DATABASE_URL` credential; only the
-`database_roles` tests provide runtime-role evidence.
+applied before any test. `--require-database-roles` turns missing role or admin
+configuration into failures instead of skips; use it for every acceptance run.
+
+The role tests change **cluster-wide** state (they create contaminating roles,
+memberships, role settings and ACLs, then restore and re-verify the contract). Use a
+dedicated, disposable cluster such as the container above — never a shared, demo or
+long-lived cluster. The harness refuses `TEST_DATABASE_ADMIN_URL` unless it is a superuser
+other than the application roles, targets the same `_test` database as the role URLs, and
+the cluster contains no database other than `postgres`, `template0`, `template1` and the
+target. A `_test` database name alone is not considered sufficient.
+
+Tests that use a PostgreSQL fixture must carry `@pytest.mark.integration`; collection fails
+otherwise, so `pytest -m integration` in CI cannot silently miss database tests.
+Most existing integration tests still use the transitional `TEST_DATABASE_URL` fixtures;
+in separate-role mode those fixtures are verified to run as `oscal_owner`. Runtime-role
+evidence comes from the `database_roles` tests, including
+`test_database_roles_runtime_workflows.py`. Role passwords are stored as client-computed
+SCRAM-SHA-256 verifiers; bootstrap never sends them in plaintext.
 
 Run frontend lint and type checking from the repository root:
 
@@ -262,10 +285,9 @@ npm --workspace apps/web run typecheck
 npm --workspace apps/web run test
 ```
 
-GitHub Actions runs linting and non-integration API tests on pushes and pull requests.
-PostgreSQL integration tests run only on pull requests, against a dedicated PostgreSQL
-service. Changes pushed directly to a branch without a pull request do not run the
-integration tests.
+GitHub Actions runs both the quick API checks and the PostgreSQL integration job on
+pushes and pull requests. The integration job bootstraps the roles on its dedicated
+PostgreSQL 17 service and runs `pytest -m integration --require-database-roles`.
 
 ### Verified integration baseline (2026-11-16)
 

@@ -5,9 +5,11 @@ from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     CheckConstraint,
     DateTime,
+    FetchedValue,
     ForeignKeyConstraint,
     Index,
     Integer,
@@ -17,7 +19,7 @@ from sqlalchemy import (
     Uuid,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -61,6 +63,25 @@ class UserIdentityRecord(Base):
     __tablename__ = "user_identities"
     __table_args__ = (
         UniqueConstraint("issuer", "subject", name="uq_user_identities_issuer_subject"),
+        CheckConstraint(
+            "actor_kind IN ('human', 'technical')", name="ck_user_identities_actor_kind"
+        ),
+        CheckConstraint(
+            "identity_assurance IN ('unattested', 'distinct', 'ambiguous')",
+            name="ck_user_identities_identity_assurance",
+        ),
+        CheckConstraint(
+            "CASE WHEN actor_kind = 'technical' "
+            "THEN issuer = 'urn:collaborative-oscal:technical' "
+            "ELSE lower(issuer) <> 'urn:collaborative-oscal:technical' END",
+            name="ck_user_identities_reserved_technical_issuer",
+        ),
+        CheckConstraint(
+            "actor_kind = 'human' OR identity_assurance = 'unattested'",
+            name="ck_user_identities_technical_assurance",
+        ),
+        # Parent key of fk_participation_events_actor (29.1c4a): event actor kind = identity kind.
+        UniqueConstraint("id", "actor_kind", name="uq_user_identities_id_actor_kind"),
     )
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
@@ -70,6 +91,13 @@ class UserIdentityRecord(Base):
     email: Mapped[str | None] = mapped_column(String(320))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    # Database defaults only (ADR 0029 §2): the runtime role cannot insert or change them.
+    actor_kind: Mapped[str] = mapped_column(
+        String(16), nullable=False, server_default=text("'human'")
+    )
+    identity_assurance: Mapped[str] = mapped_column(
+        String(16), nullable=False, server_default=text("'unattested'")
+    )
 
 
 class TenantMembershipRecord(Base):
@@ -618,8 +646,18 @@ class ControlImplementationRecord(Base):
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
     tenant_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
     organization_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
-    system_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
-    system_component_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
+    # PO decision B (29.1c4a, migration c6d4a8e2f0b1): every implementation is created
+    # unbound; the binding is a later write-once NULL->value UPDATE (SSP association).
+    # The runtime has no INSERT privilege on these columns and trigger
+    # trg_implementation_created_unbound rejects bound INSERTs for every role. FetchedValue
+    # (no DDL default; the column default stays NULL) keeps the ORM from rendering an
+    # explicit NULL for them in INSERT statements, which the column ACL would refuse.
+    system_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True), server_default=FetchedValue()
+    )
+    system_component_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True), server_default=FetchedValue()
+    )
     profile_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
     profile_import_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
     catalog_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
@@ -635,18 +673,34 @@ class ControlImplementationRecord(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     concurrency_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    # ADR 0029 §7 (29.1c4a): database-controlled and immutable; always false before the
+    # Package 2 activation (trigger trg_implementation_provenance). Never part of a runtime
+    # INSERT or UPDATE (no column privilege); FetchedValue keeps the ORM from rendering it.
+    provenance_complete: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=FetchedValue()
+    )
 
     __mapper_args__ = {"version_id_col": concurrency_version}
 
 
 class ImplementationResponsibilityRecord(Base):
+    """Operational responsibility assignment (ADR 0029 §6 D1, §7, §9.8; milestone 29.1c3).
+
+    ``id`` permanently fixes tenant, implementation, kind, role and optional assignee
+    (database trigger ``trg_implementation_responsibility_lifecycle``). Removal sets
+    ``removed_at`` once (terminal tombstone); rows are never deleted. ``decision_state`` is
+    ``pending``/``confirmed``/``declined`` for named assignments and NULL for role-only ones;
+    before the Package 2 activation it is always ``pending`` and supplied by the database.
+    Not an OSCAL responsible-party/role and never serialized into OSCAL.
+    """
+
     __tablename__ = "implementation_responsibilities"
     __table_args__ = (
         ForeignKeyConstraint(
             ["tenant_id", "implementation_id"],
             ["control_implementations.tenant_id", "control_implementations.id"],
             name="fk_responsibilities_implementation",
-            ondelete="CASCADE",
+            ondelete="RESTRICT",
         ),
         ForeignKeyConstraint(
             ["tenant_id", "user_id"],
@@ -658,12 +712,36 @@ class ImplementationResponsibilityRecord(Base):
             "kind IN ('accountable', 'responsible', 'participant')",
             name="ck_responsibilities_kind",
         ),
-        UniqueConstraint(
+        CheckConstraint(
+            "decision_state IS NULL OR decision_state IN ('pending', 'confirmed', 'declined')",
+            name="ck_responsibilities_decision_state",
+        ),
+        CheckConstraint(
+            "(user_id IS NULL) = (decision_state IS NULL)",
+            name="ck_responsibilities_decision_shape",
+        ),
+        Index(
+            "uq_implementation_responsibilities_active",
+            "tenant_id",
             "implementation_id",
             "kind",
             "user_id",
             "role",
-            name="uq_implementation_responsibility",
+            unique=True,
+            postgresql_where=text("removed_at IS NULL"),
+            postgresql_nulls_not_distinct=True,
+        ),
+        Index(
+            "ix_implementation_responsibilities_implementation", "tenant_id", "implementation_id"
+        ),
+        # Parent key of fk_participation_events_responsibility (29.1c4a).
+        UniqueConstraint(
+            "tenant_id",
+            "id",
+            "implementation_id",
+            "kind",
+            "role",
+            name="uq_implementation_responsibilities_event_identity",
         ),
     )
 
@@ -673,6 +751,13 @@ class ImplementationResponsibilityRecord(Base):
     kind: Mapped[str] = mapped_column(String(16), nullable=False)
     user_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
     role: Mapped[str] = mapped_column(String(255), nullable=False)
+    # Database-controlled: never part of the runtime INSERT (no INSERT privilege on either
+    # column). FetchedValue keeps the ORM from rendering explicit NULLs. decision_state is
+    # supplied by the lifecycle trigger; removed_at is set only by a removal UPDATE.
+    decision_state: Mapped[str | None] = mapped_column(String(16), server_default=FetchedValue())
+    removed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), server_default=FetchedValue()
+    )
 
 
 class ComponentDefinitionRecord(Base):
@@ -858,6 +943,316 @@ class InformationSystemRecord(Base):
     __mapper_args__ = {"version_id_col": concurrency_version}
 
 
+class SystemJournalHeadRecord(Base):
+    """Participation journal head of one System (ADR 0029 §7; milestone 29.1c4a).
+
+    Owner-controlled: the runtime and provisioner roles have no privilege on this table.
+    Initialized by the database (``trg_system_journal_head_initialize``) in the same statement
+    as the System insert: ``legacy_gap`` at position 0 before the Package 2 activation.
+    ``coverage_origin`` is immutable history (complete capture present when the System was
+    created), not the effective coverage at a later cut-off.
+    """
+
+    __tablename__ = "system_journal_heads"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "system_id"],
+            ["information_systems.tenant_id", "information_systems.id"],
+            name="fk_system_journal_heads_system",
+            ondelete="RESTRICT",
+        ),
+        CheckConstraint("last_position >= 0", name="ck_system_journal_heads_position"),
+        CheckConstraint(
+            "coverage_origin IN ('legacy_gap', 'complete')",
+            name="ck_system_journal_heads_coverage_origin",
+        ),
+    )
+
+    tenant_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    system_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    last_position: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    coverage_origin: Mapped[str] = mapped_column(String(16), nullable=False)
+
+
+class ParticipationEventRecord(Base):
+    """Append-only structural participation fact (ADR 0029 §7; milestone 29.1c4a schema).
+
+    Owner-controlled and empty before the coordinated activation: no writer appends events
+    in 29.1c4a. Shape constraints mirror migrations f3b8c2d6a9e4 and c6d4a8e2f0b1 (the
+    migrations are authoritative); see ``docs/architecture/participation-journal.md``.
+    """
+
+    __tablename__ = "participation_events"
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id",
+            "system_id",
+            "system_position",
+            name="uq_participation_events_system_position",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "system_id"],
+            ["system_journal_heads.tenant_id", "system_journal_heads.system_id"],
+            name="fk_participation_events_head",
+            ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "implementation_id"],
+            ["control_implementations.tenant_id", "control_implementations.id"],
+            name="fk_participation_events_implementation",
+            ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            [
+                "tenant_id",
+                "responsibility_id",
+                "implementation_id",
+                "assignment_kind",
+                "assignment_role",
+            ],
+            [
+                "implementation_responsibilities.tenant_id",
+                "implementation_responsibilities.id",
+                "implementation_responsibilities.implementation_id",
+                "implementation_responsibilities.kind",
+                "implementation_responsibilities.role",
+            ],
+            name="fk_participation_events_responsibility",
+            ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "system_security_plan_id", "system_id"],
+            [
+                "system_security_plans.tenant_id",
+                "system_security_plans.id",
+                "system_security_plans.system_id",
+            ],
+            name="fk_participation_events_plan",
+            ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["actor_id", "actor_kind"],
+            ["user_identities.id", "user_identities.actor_kind"],
+            name="fk_participation_events_actor",
+            ondelete="RESTRICT",
+        ),
+        CheckConstraint(
+            "subject_type IN ('information_system', 'system_component', "
+            "'control_implementation', 'implementation_responsibility', "
+            "'system_security_plan', 'system_security_plan_implementation', "
+            "'assessment_plan', 'assessment_result')",
+            name="ck_participation_events_subject_type",
+        ),
+        CheckConstraint(
+            "operation IN ('insert', 'update', 'delete')", name="ck_participation_events_operation"
+        ),
+        CheckConstraint(
+            "event_category IN ('content', 'first_binding', 'responsibility', 'association')",
+            name="ck_participation_events_category",
+        ),
+        CheckConstraint(
+            "actor_kind IN ('human', 'technical')", name="ck_participation_events_actor_kind"
+        ),
+        CheckConstraint(
+            "operation_label ~ '^[a-z][a-z0-9_]*([.:][a-z][a-z0-9_]*)*$'",
+            name="ck_participation_events_operation_label",
+        ),
+        CheckConstraint(
+            "(system_id IS NULL) = (system_position IS NULL) "
+            "AND (system_position IS NULL OR system_position > 0)",
+            name="ck_participation_events_position",
+        ),
+        CheckConstraint(
+            "system_id IS NOT NULL OR (implementation_id IS NOT NULL AND subject_type IN "
+            "('control_implementation', 'implementation_responsibility'))",
+            name="ck_participation_events_routing",
+        ),
+        CheckConstraint(
+            "(event_category = 'content' AND subject_type IN ('information_system', "
+            "'system_component', 'control_implementation', 'system_security_plan', "
+            "'assessment_plan', 'assessment_result')) "
+            "OR (event_category = 'first_binding' AND subject_type = 'control_implementation' "
+            "AND operation = 'update') "
+            "OR (event_category = 'responsibility' "
+            "AND subject_type = 'implementation_responsibility' "
+            "AND operation IN ('insert', 'update')) "
+            "OR (event_category = 'association' "
+            "AND subject_type = 'system_security_plan_implementation' "
+            "AND operation IN ('insert', 'delete'))",
+            name="ck_participation_events_subject_category",
+        ),
+        CheckConstraint(
+            "CASE WHEN subject_type = 'control_implementation' "
+            "THEN implementation_id IS NOT NULL AND implementation_id = subject_id "
+            "WHEN subject_type IN ('implementation_responsibility', "
+            "'system_security_plan_implementation') THEN implementation_id IS NOT NULL "
+            "ELSE implementation_id IS NULL END",
+            name="ck_participation_events_implementation",
+        ),
+        CheckConstraint(
+            "subject_type <> 'information_system' "
+            "OR (system_id IS NOT NULL AND system_id = subject_id)",
+            name="ck_participation_events_system_subject",
+        ),
+        CheckConstraint(
+            "CASE WHEN subject_type = 'system_security_plan' "
+            "THEN system_security_plan_id IS NOT NULL AND system_security_plan_id = subject_id "
+            "WHEN subject_type = 'system_security_plan_implementation' "
+            "THEN system_security_plan_id IS NOT NULL "
+            "ELSE system_security_plan_id IS NULL END",
+            name="ck_participation_events_plan",
+        ),
+        CheckConstraint(
+            "CASE WHEN event_category = 'content' THEN changed_columns IS NOT NULL "
+            "AND coalesce(array_ndims(changed_columns), 1) = 1 "
+            "AND array_position(changed_columns, NULL) IS NULL "
+            "AND NOT changed_columns && "
+            "ARRAY['updated_at', 'updated_by', 'concurrency_version']::text[] "
+            "AND (cardinality(changed_columns) = 0 OR (array_to_string(changed_columns, ',') "
+            "~ '^[a-z][a-z0-9_]*(,[a-z][a-z0-9_]*)*$' "
+            "AND string_to_array(array_to_string(changed_columns, ','), ',') = changed_columns "
+            # PO decision A (migration c6d4a8e2f0b1): a set, so no identifier twice. Elements
+            # are separator-free identifiers (previous terms), hence a repeated
+            # comma-delimited token in the delimited form is exactly a duplicate element.
+            "AND (',' || array_to_string(changed_columns, ',') || ',') "
+            "!~ ',([a-z][a-z0-9_]*),(.*,)?\\1,')) "
+            "AND (operation <> 'update' OR cardinality(changed_columns) > 0) "
+            "ELSE changed_columns IS NULL END",
+            name="ck_participation_events_changed_columns",
+        ),
+        CheckConstraint(
+            "CASE WHEN event_category = 'first_binding' "
+            "THEN system_id IS NOT NULL AND system_position IS NOT NULL "
+            "AND binding_coverage IS NOT NULL AND binding_coverage IN ('complete', 'gap') "
+            "ELSE binding_coverage IS NULL END",
+            name="ck_participation_events_binding",
+        ),
+        CheckConstraint(
+            "CASE WHEN event_category = 'responsibility' "
+            "THEN responsibility_id IS NOT NULL AND responsibility_id = subject_id "
+            "AND responsibility_transition IS NOT NULL AND assignment_kind IS NOT NULL "
+            "AND assignment_role IS NOT NULL "
+            "AND assignment_kind IN ('accountable', 'responsible', 'participant') "
+            "AND (old_decision_state IS NULL "
+            "OR old_decision_state IN ('pending', 'confirmed', 'declined')) "
+            "AND (new_decision_state IS NULL "
+            "OR new_decision_state IN ('pending', 'confirmed', 'declined')) "
+            "ELSE responsibility_id IS NULL AND responsibility_transition IS NULL "
+            "AND assignment_kind IS NULL AND assignment_role IS NULL "
+            "AND assignee_user_id IS NULL AND old_decision_state IS NULL "
+            "AND new_decision_state IS NULL END",
+            name="ck_participation_events_responsibility",
+        ),
+        CheckConstraint(
+            "event_category <> 'responsibility' OR CASE responsibility_transition "
+            "WHEN 'created' THEN operation = 'insert' AND old_decision_state IS NULL "
+            "AND CASE WHEN assignee_user_id IS NULL THEN new_decision_state IS NULL "
+            "ELSE new_decision_state IS NOT NULL "
+            "AND new_decision_state IN ('pending', 'confirmed') END "
+            "WHEN 'confirmed' THEN operation = 'update' AND assignee_user_id IS NOT NULL "
+            "AND old_decision_state IS NOT NULL AND old_decision_state = 'pending' "
+            "AND new_decision_state IS NOT NULL AND new_decision_state = 'confirmed' "
+            "WHEN 'declined' THEN operation = 'update' AND assignee_user_id IS NOT NULL "
+            "AND old_decision_state IS NOT NULL AND old_decision_state = 'pending' "
+            "AND new_decision_state IS NOT NULL AND new_decision_state = 'declined' "
+            "WHEN 'removed' THEN operation = 'update' "
+            "AND old_decision_state IS NOT DISTINCT FROM new_decision_state "
+            "AND (assignee_user_id IS NULL) = (old_decision_state IS NULL) "
+            "ELSE false END",
+            name="ck_participation_events_responsibility_transition",
+        ),
+        # Typed subject references (29.1c4a correction, migration c6d4a8e2f0b1): tenant- and
+        # System-scoped composite FKs to subjects without supported physical deletion.
+        ForeignKeyConstraint(
+            ["tenant_id", "system_id", "system_component_id"],
+            ["system_components.tenant_id", "system_components.system_id", "system_components.id"],
+            name="fk_participation_events_component",
+            ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "assessment_plan_id", "system_id"],
+            ["assessment_plans.tenant_id", "assessment_plans.id", "assessment_plans.system_id"],
+            name="fk_participation_events_assessment_plan",
+            ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "assessment_result_id", "system_id"],
+            [
+                "assessment_results.tenant_id",
+                "assessment_results.id",
+                "assessment_results.system_id",
+            ],
+            name="fk_participation_events_assessment_result",
+            ondelete="RESTRICT",
+        ),
+        CheckConstraint(
+            "CASE WHEN subject_type = 'system_component' "
+            "THEN system_component_id IS NOT NULL AND system_component_id = subject_id "
+            "ELSE system_component_id IS NULL END",
+            name="ck_participation_events_component",
+        ),
+        CheckConstraint(
+            "CASE WHEN subject_type = 'assessment_plan' "
+            "THEN assessment_plan_id IS NOT NULL AND assessment_plan_id = subject_id "
+            "ELSE assessment_plan_id IS NULL END",
+            name="ck_participation_events_assessment_plan",
+        ),
+        CheckConstraint(
+            "CASE WHEN subject_type = 'assessment_result' "
+            "THEN assessment_result_id IS NOT NULL AND assessment_result_id = subject_id "
+            "ELSE assessment_result_id IS NULL END",
+            name="ck_participation_events_assessment_result",
+        ),
+        Index(
+            "uq_participation_events_first_binding",
+            "tenant_id",
+            "implementation_id",
+            unique=True,
+            postgresql_where=text("event_category = 'first_binding'"),
+        ),
+        Index(
+            "uq_participation_events_association",
+            "tenant_id",
+            "subject_id",
+            "operation",
+            unique=True,
+            postgresql_where=text("event_category = 'association'"),
+        ),
+        Index("ix_participation_events_implementation", "tenant_id", "implementation_id"),
+        Index("ix_participation_events_actor", "actor_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    tenant_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    system_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
+    system_position: Mapped[int | None] = mapped_column(BigInteger)
+    implementation_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
+    subject_type: Mapped[str] = mapped_column(String(48), nullable=False)
+    subject_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    operation: Mapped[str] = mapped_column(String(8), nullable=False)
+    event_category: Mapped[str] = mapped_column(String(16), nullable=False)
+    actor_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    actor_kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    operation_label: Mapped[str] = mapped_column(String(128), nullable=False)
+    changed_columns: Mapped[list[str] | None] = mapped_column(ARRAY(Text))
+    binding_coverage: Mapped[str | None] = mapped_column(String(16))
+    responsibility_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
+    responsibility_transition: Mapped[str | None] = mapped_column(String(16))
+    assignment_kind: Mapped[str | None] = mapped_column(String(16))
+    assignment_role: Mapped[str | None] = mapped_column(String(255))
+    assignee_user_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
+    old_decision_state: Mapped[str | None] = mapped_column(String(16))
+    new_decision_state: Mapped[str | None] = mapped_column(String(16))
+    system_security_plan_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
+    occurred_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=FetchedValue()
+    )
+    # Typed subject references (c6d4a8e2f0b1): set to subject_id exactly for their subject type.
+    system_component_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
+    assessment_plan_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
+    assessment_result_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
+
+
 class ComponentDefinitionSnapshotRecord(Base):
     __tablename__ = "component_definition_snapshots"
     __table_args__ = (
@@ -958,6 +1353,15 @@ class SystemSecurityPlanRecord(Base):
             "revision_id",
             name="uq_system_security_plans_context",
         ),
+        # ADR 0029 §9.1 parent keys: AP (tenant, ssp, system) and SSP version baseline.
+        UniqueConstraint("tenant_id", "id", "system_id", name="uq_system_security_plans_system"),
+        UniqueConstraint(
+            "tenant_id",
+            "id",
+            "catalog_id",
+            "revision_id",
+            name="uq_system_security_plans_baseline",
+        ),
         ForeignKeyConstraint(
             ["tenant_id", "system_id"],
             ["information_systems.tenant_id", "information_systems.id"],
@@ -1023,6 +1427,18 @@ class SystemSecurityPlanVersionRecord(Base):
             name="fk_system_security_plan_versions_plan",
             ondelete="RESTRICT",
         ),
+        # ADR 0029 §9.1: a version's catalog/revision is its parent SSP's baseline.
+        ForeignKeyConstraint(
+            ["tenant_id", "system_security_plan_id", "catalog_id", "revision_id"],
+            [
+                "system_security_plans.tenant_id",
+                "system_security_plans.id",
+                "system_security_plans.catalog_id",
+                "system_security_plans.revision_id",
+            ],
+            name="fk_system_security_plan_versions_plan_baseline",
+            ondelete="RESTRICT",
+        ),
         ForeignKeyConstraint(
             ["tenant_id", "catalog_id", "revision_id"],
             ["catalog_revisions.tenant_id", "catalog_revisions.catalog_id", "catalog_revisions.id"],
@@ -1064,6 +1480,19 @@ class AssessmentPlanRecord(Base):
             "system_security_plan_version_id",
             name="uq_assessment_plans_context",
         ),
+        # ADR 0029 §9.2/§9.3 parent keys for AP versions and ARs.
+        UniqueConstraint("tenant_id", "id", "system_id", name="uq_assessment_plans_system"),
+        UniqueConstraint(
+            "tenant_id",
+            "id",
+            "system_security_plan_version_id",
+            "assessment_type",
+            name="uq_assessment_plans_version_pin",
+        ),
+        CheckConstraint(
+            "assessment_type IN ('self_assessment', 'independence_claimed', 'legacy_unclassified')",
+            name="ck_assessment_plans_assessment_type",
+        ),
         ForeignKeyConstraint(
             ["tenant_id", "system_id"],
             ["information_systems.tenant_id", "information_systems.id"],
@@ -1080,6 +1509,27 @@ class AssessmentPlanRecord(Base):
             ["tenant_id", "system_security_plan_version_id"],
             ["system_security_plan_versions.tenant_id", "system_security_plan_versions.id"],
             name="fk_assessment_plans_ssp_version",
+            ondelete="RESTRICT",
+        ),
+        # ADR 0029 §9.1: the SSP belongs to the AP's System; the pin belongs to that SSP.
+        ForeignKeyConstraint(
+            ["tenant_id", "system_security_plan_id", "system_id"],
+            [
+                "system_security_plans.tenant_id",
+                "system_security_plans.id",
+                "system_security_plans.system_id",
+            ],
+            name="fk_assessment_plans_ssp_system",
+            ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "system_security_plan_version_id", "system_security_plan_id"],
+            [
+                "system_security_plan_versions.tenant_id",
+                "system_security_plan_versions.id",
+                "system_security_plan_versions.system_security_plan_id",
+            ],
+            name="fk_assessment_plans_ssp_version_pin",
             ondelete="RESTRICT",
         ),
         ForeignKeyConstraint(
@@ -1104,6 +1554,8 @@ class AssessmentPlanRecord(Base):
     system_security_plan_version_id: Mapped[UUID] = mapped_column(
         Uuid(as_uuid=True), nullable=False
     )
+    # ADR 0029 §4: immutable relational classification; no column default (explicit writer).
+    assessment_type: Mapped[str] = mapped_column(String(32), nullable=False)
     title: Mapped[str] = mapped_column(String(255), nullable=False)
     description: Mapped[str | None] = mapped_column(Text)
     working_data: Mapped[dict] = mapped_column(JSONB, nullable=False)
@@ -1132,10 +1584,31 @@ class AssessmentPlanVersionRecord(Base):
             "content_sha256",
             name="uq_assessment_plan_versions_digest",
         ),
+        CheckConstraint(
+            "assessment_type IN ('self_assessment', 'independence_claimed', 'legacy_unclassified')",
+            name="ck_assessment_plan_versions_assessment_type",
+        ),
         ForeignKeyConstraint(
             ["tenant_id", "assessment_plan_id"],
             ["assessment_plans.tenant_id", "assessment_plans.id"],
             name="fk_assessment_plan_versions_plan",
+            ondelete="RESTRICT",
+        ),
+        # ADR 0029 §9.2: a version keeps its parent's exact SSP-version pin and type.
+        ForeignKeyConstraint(
+            [
+                "tenant_id",
+                "assessment_plan_id",
+                "system_security_plan_version_id",
+                "assessment_type",
+            ],
+            [
+                "assessment_plans.tenant_id",
+                "assessment_plans.id",
+                "assessment_plans.system_security_plan_version_id",
+                "assessment_plans.assessment_type",
+            ],
+            name="fk_assessment_plan_versions_plan_pin",
             ondelete="RESTRICT",
         ),
         ForeignKeyConstraint(
@@ -1158,6 +1631,8 @@ class AssessmentPlanVersionRecord(Base):
     system_security_plan_version_id: Mapped[UUID] = mapped_column(
         Uuid(as_uuid=True), nullable=False
     )
+    # Inherited from the parent AP (composite FK); never selected independently.
+    assessment_type: Mapped[str] = mapped_column(String(32), nullable=False)
     oscal_document_uuid: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
     oscal_version: Mapped[str] = mapped_column(String(32), nullable=False)
     document_version: Mapped[str] = mapped_column(String(64), nullable=False)
@@ -1180,6 +1655,15 @@ class AssessmentResultRecord(Base):
             "assessment_plan_version_id",
             name="uq_assessment_results_context",
         ),
+        # ADR 0029 §9.4 parent key for AR versions.
+        UniqueConstraint(
+            "tenant_id",
+            "id",
+            "assessment_plan_version_id",
+            name="uq_assessment_results_plan_version",
+        ),
+        # Parent key of fk_participation_events_assessment_result (29.1c4a correction).
+        UniqueConstraint("tenant_id", "id", "system_id", name="uq_assessment_results_system"),
         ForeignKeyConstraint(
             ["tenant_id", "system_id"],
             ["information_systems.tenant_id", "information_systems.id"],
@@ -1196,6 +1680,27 @@ class AssessmentResultRecord(Base):
             ["tenant_id", "assessment_plan_version_id"],
             ["assessment_plan_versions.tenant_id", "assessment_plan_versions.id"],
             name="fk_assessment_results_plan_version",
+            ondelete="RESTRICT",
+        ),
+        # ADR 0029 §9.3: the AP belongs to the AR's System; the pin belongs to that AP.
+        ForeignKeyConstraint(
+            ["tenant_id", "assessment_plan_id", "system_id"],
+            [
+                "assessment_plans.tenant_id",
+                "assessment_plans.id",
+                "assessment_plans.system_id",
+            ],
+            name="fk_assessment_results_plan_system",
+            ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "assessment_plan_version_id", "assessment_plan_id"],
+            [
+                "assessment_plan_versions.tenant_id",
+                "assessment_plan_versions.id",
+                "assessment_plan_versions.assessment_plan_id",
+            ],
+            name="fk_assessment_results_plan_version_pin",
             ondelete="RESTRICT",
         ),
         ForeignKeyConstraint(
@@ -1271,6 +1776,17 @@ class AssessmentResultVersionRecord(Base):
             ["tenant_id", "assessment_plan_version_id"],
             ["assessment_plan_versions.tenant_id", "assessment_plan_versions.id"],
             name="fk_assessment_result_versions_plan_version",
+            ondelete="RESTRICT",
+        ),
+        # ADR 0029 §9.4: a version keeps its parent AR's exact AP-version pin.
+        ForeignKeyConstraint(
+            ["tenant_id", "assessment_result_id", "assessment_plan_version_id"],
+            [
+                "assessment_results.tenant_id",
+                "assessment_results.id",
+                "assessment_results.assessment_plan_version_id",
+            ],
+            name="fk_assessment_result_versions_result_pin",
             ondelete="RESTRICT",
         ),
         Index(

@@ -7,7 +7,7 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 
 from app.api.dependencies import get_current_identity
-from app.domain.identity.models import UserIdentity
+from app.domain.identity.models import ActorKind, IdentityAssurance, UserIdentity
 from app.main import app
 
 
@@ -54,6 +54,8 @@ def test_me_returns_only_the_authenticated_identity(monkeypatch) -> None:
         email="user@example.test",
         created_at=datetime.now(UTC),
         updated_at=datetime.now(UTC),
+        actor_kind=ActorKind.HUMAN,
+        identity_assurance=IdentityAssurance.UNATTESTED,
     )
     app.dependency_overrides[get_current_identity] = lambda: identity
     try:
