@@ -1,168 +1,117 @@
 # Collaborative OSCAL
 
-**Shared compliance data. Independent assessments.**
+**Our goal is shared compliance data, independent assessments and verifiable decisions.**
 
-[Deutsch](README.de.md) · [Architecture](docs/architecture/overview.md) · [AI Governance demo](docs/architecture/ai-governance-demo-seed.md)
+[Deutsch](README.de.md) · [Local demo](#local-demo) · [Architecture](docs/architecture/overview.md) · [Contributing](CONTRIBUTING.md)
 
-Collaborative OSCAL is an independent, self-hosted, open-source platform for collaborative governance, risk and compliance (GRC). The project is in an **alpha development state** and uses [NIST OSCAL (Open Security Controls Assessment Language)](https://pages.nist.gov/OSCAL/) as its native information model—not merely as an import/export format.
+Collaborative OSCAL is a self-hosted, open-source application for governance, risk and compliance teams. Document how a system implements a safeguard once, then let each team assess it against its own requirements. Teams work in the browser without having to edit JSON or use Git. [NIST OSCAL](https://pages.nist.gov/OSCAL/) is the native information model.
 
-Its purpose is to reduce redundant work across data protection, information security, AI safety, AI governance and other governance domains, as well as to provide an API for Compliance Automation. Information about systems, safeguards and implementation can be reused where appropriate, while requirements, responsibilities and assessment judgments remain distinct.
+> **Alpha · Use fictional data only.** The project has not undergone an independent security audit. It is unsuitable for production, confidential data or authoritative compliance decisions. Teams can record separate findings today. Verification of individual assessor independence is still under development.
 
-**Document an implementation once where appropriate; reuse relevant information across frameworks; assess each requirement independently in its own context.**
+## One safeguard, three questions
+
+Suppose a system uses multi-factor authentication (MFA). Three teams can start from the same published System Security Plan (SSP) and reach different conclusions.
 
 ![Three teams independently assess the same documented multi-factor authentication setup.](./assets/collaborative-oscal-vision.svg)
 
-*Conceptual overview: shared safeguards and system information, separate assessments. Independent findings are supported in the data model; shared evidence management and fine-grained stakeholder authorization remain future work.*
+- **Information security** — Do all administrative accounts require MFA?
+- **Data protection** — Can anyone export personal data without a second factor?
+- **AI governance** — Must reviewers reauthenticate before approving a model release?
 
-> **Alpha status:** Collaborative OSCAL is not intended for production use, confidential data or authoritative compliance decisions. It has not undergone an independent security audit or completed the hardening and separation-of-duties work expected of production GRC software. No formal production readiness or regulatory conformity is claimed.
+Each team defines its own scope in an Assessment Plan (AP) and records its findings in Assessment Results (AR). An administrator login test can pass while the release approval workflow still allows a reviewer to bypass MFA. A finding applies to the objective that was tested.
 
-## Why Collaborative OSCAL?
+## Local demo
 
-Organizations must address requirements from multiple standards, regulations and internal policies. Different specialists may inspect the same system or safeguard but have different mandates, criteria and conclusions.
-
-Collaborative OSCAL keeps three concerns separate:
-
-- **Requirements:** Each source catalog and its revisions retain their identities. OSCAL Profiles select controls for a particular scope; selection alone does not establish legal applicability. Explicit cross-catalog mappings describe relationships without asserting equivalence.
-- **Implementation:** Reusable component definitions, concrete system components and control-specific implementations are distinct. One safeguard may support several controls without automatically satisfying any of them.
-- **Assessment:** Assessment Plans and Results retain their own scope, observations, findings and historical references. A documented implementation is not proof of effectiveness, and one assessment cannot automatically decide another's outcome.
-
-The long term goal is a common information foundation with explicit reuse of suitable evidence, clear responsibilities and independent assessment authority.
-
-Potential use cases include BSI IT-Grundschutz++, GDPR, ISO/IEC 27001 and 27002, NIST SP 800-53, NIST AI RMF, ISO/IEC 42001, the EU AI Act and internal policies—subject to suitable OSCAL content and permission to use it. This is **not** a claim of complete framework coverage or regulatory compliance.
-
-### Example: multi-factor authentication
-
-An information security officer assesses privileged access. A data protection officer examines the security of personal-data processing under Article 32 GDPR. Both may reference the same MFA safeguard and identity provider, but document separate contributions and reach independent assessment conclusions.
-
-In a future shared evidence library, the two functions might explicitly reuse the same appropriate, versioned configuration export or test record. MFA by itself does not establish GDPR compliance.
-
-## Quick start
-
-With Docker Compose v2 or newer installed, run from the repository root:
+Run the following command from the repository root with Docker Compose v2 or later. Startup applies database migrations and loads fictional demo data. Back up any existing demo database before upgrading.
 
 ```bash
 docker compose up --build -d
 ```
 
-Open [http://localhost:3000](http://localhost:3000). Local demo startup initializes the Acme workspace, imports the NIST SP 800-53 baseline catalog and applies the AI Governance / Governance Coverage seed before the API and web app start. The seed includes NIST GenAI and EU AI Act catalogs, demonstration mappings and fictional systems. No external identity provider is needed in local demo mode.
+Open [http://localhost:3000](http://localhost:3000). The local demo uses one shared identity and requires no external identity provider. **Keep it private.** Anyone with access has the same privileges.
 
-**Local demo only:** Anyone who can reach the demo frontend has the privileges of the same demo user. Do not expose this mode publicly or use real, production or confidential data. The UI supports English and German. Changing the language does not translate imported OSCAL material or user-authored content.
+### Try the AI governance scenario
 
-The Compliance Explorer can be opened from the application navigation. It requires an information system and **one to five existing Profiles** to explore. The default governance seed does not automatically create Explorer-ready Profiles; create or select Profiles first. Choosing a Profile for exploration does not establish that it is applicable to the selected system.
+1. Open **Agentic AI Development Platform** in the Acme workspace. Look for the published SSP and the components used by this fictional development platform.
+2. Follow the assessment plan to the objective for model version traceability.
+3. Read the observation for `MG-2.2-006`. Only two of three sampled releases could be traced to an exact approved model version in the registry. The finding `not-satisfied` applies to this objective alone.
 
-See the [development guide](docs/development.md) for setup and tests, and the [AI Governance demo guide](docs/architecture/ai-governance-demo-seed.md) for seed behavior and troubleshooting. Existing local demo data should not be reset without understanding the consequences.
+The demo includes NIST SP 800-53, a catalog based on the [NIST AI RMF Generative AI Profile](https://www.nist.gov/publications/artificial-intelligence-risk-management-framework-generative-artificial-intelligence) and EU AI Act content. Example mappings show relationships between controls. They establish neither legal equivalence nor regulatory compliance. The evidence links are fictional.
 
-## AI Governance demo
+[Demo setup and troubleshooting](docs/architecture/ai-governance-demo-seed.md) · [Catalog provenance](examples/catalogs/nist-ai-rmf-gen-ai-1.0.0-catalog.provenance.json) · [Development guide](docs/development.md)
 
-The included scenario depicts a **fictional** internal AI-assisted software development platform and selected controls from an OSCAL catalog based on the [NIST AI RMF Generative AI Profile](https://www.nist.gov/publications/artificial-intelligence-risk-management-framework-generative-artificial-intelligence).
-
-It connects model and dataset versioning, human oversight, acceptable-use policies, risk measurement and AI red teaming to reusable safeguards, concrete components and control-specific implementation contributions. The scenario includes a versioned System Security Plan (SSP), Assessment Plan (AP) and Assessment Results (AR).
-
-One example finding concerns model-version traceability: two of three fictional release records meet a local assessment objective and one does not. The finding addresses **that objective**, not automatically the complete control or any other requirement.
-
-The Governance Coverage extension adds EU AI Act controls and explicit cross-catalog demonstration mappings. Mapping relationships are not validated claims of regulatory equivalence. The scenario is not a running AI agent platform, and its data and evidence links are fictional; it does not establish compliance, certification or real AI safety performance.
-
-See the [scenario and seed documentation](docs/architecture/ai-governance-demo-seed.md) and [catalog provenance](examples/catalogs/nist-ai-rmf-gen-ai-1.0.0-catalog.provenance.json).
-
-## Current capabilities
-
-These are experimental alpha capabilities—not a guarantee that every OSCAL construct or workflow is supported.
+## What works today
 
 | Area | Implemented capability or status |
 | --- | --- |
 | Catalogs | Import, hierarchical browsing and immutable source revisions. |
-| Profiles | Explicit control selection from multiple pinned catalog revisions; full OSCAL Profile Resolution is deferred. |
+| Profiles | Explicit control selection from multiple pinned catalog revisions. Full OSCAL Profile Resolution is deferred. |
 | Control mappings | Explicit cross-catalog relationships, without automatic equivalence or compliance inference. |
 | Component definitions | Reusable safeguards represented through OSCAL Component Definitions. |
 | Systems and implementation register | Information systems, concrete system components and requirement-specific implementation records. |
-| Compliance Explorer (C-light) | **Read-only** Requirements and Measures views for a selected system and one to five Profiles. Shared source controls are deduplicated with Profile memberships retained; only implementations explicitly linked to the selected system are displayed. |
+| Compliance Explorer | **Read-only** Requirements and Measures views for a selected system and one to five Profiles. Shared source controls are deduplicated with Profile memberships retained. Only implementations explicitly linked to the selected system are displayed. |
 | System Security Plans (SSPs) | Catalog-based plans, validation, explicit implementation membership and immutable published document versions. |
 | Assessment Plans (APs) | Scope, objectives, subjects, activities, tasks, roles and references to historical SSP versions. |
 | Assessment Results (ARs) | Human-authored or imported assessed controls, observations, evidence references and findings linked to historical AP versions. |
 | Assessment automation | Authenticated, tenant-scoped REST import of supported native OSCAL 1.2.1 Assessment Results JSON into the existing working/publication lifecycle. |
 | Publication and history | Mutable working records with immutable published SSP/AP/AR snapshots and pinned historical references. |
-| Optimistic concurrency | Aggregate-level protection implemented and accepted for APs, ARs, SSPs, Profiles, Mapping Collections, Component Definitions, Information Systems, individual System Components and Control Implementations (including Responsibilities). |
+| Optimistic concurrency | Aggregate-level protection is implemented for APs, ARs, SSPs, Profiles, Mapping Collections, Component Definitions, Information Systems, individual System Components and Control Implementations (including Responsibilities). The maintainer has reviewed and verified APs, ARs and SSPs with AI assistance, not as an external audit. Review of Profiles and Mapping Collections is pending. |
 | Supply-chain visibility | CycloneDX dependency SBOM generation for Python/API and npm/web runtime and development dependencies, configured in CI. |
 | Shared evidence management | Managed, versioned evidence storage and reuse across assessments: **not implemented**. |
 | Risk and POA&M management | Dedicated risk treatment and remediation workflows: **not implemented**. |
 
-The Compliance Explorer's **Measures** grouping covers only the Controls on the currently loaded, server-paginated page; it is not yet a complete, globally paginated measures inventory. It does not display assessment conclusions or cross-catalog mappings, calculate a compliance score, infer applicability or establish a persistent System-to-Profile assignment. Controls with no system-linked implementation remain visible as **not documented for that system**, not automatically non-compliant.
-
 Native OSCAL Assessment Results import uses the same working-state validation, pinned AP context and publication lifecycle as human-authored results. Evidence is currently represented by OSCAL references, not managed evidence files. See the [Assessment Results REST Import guide](docs/assessment-result-import.md).
 
-Other capabilities include OIDC authentication, tenant-scoped authorization, English/German UI and native OSCAL JSON import/export for supported document models. Validation combines maintained OSCAL models, applicable official NIST schemas and application integrity checks; it does not cover every possible semantic condition.
+The interface supports English and German. Changing the language leaves imported and user-authored content unchanged.
+
+### Explore a system
+
+Create or select **one to five Profiles** and choose a system in the read-only Compliance Explorer. The default demo does not create these Profiles. Selecting them here creates no permanent assignment and says nothing about applicability.
+
+**Requirements** retains Profile membership when the same source control appears more than once. **Measures** groups only the current page. An empty implementation entry means that no linked implementation is documented for this system. The Explorer does not infer a failure, display assessment conclusions or calculate a compliance score.
+
+### Authorization and participation history
+
+[ADR 0029](docs/adr/0029-alpha-authorization-types-provenance.md) defines how the application will determine who contributed to the work being assessed and who may make an independent assessment.
+
+- **Implemented foundations** include [separate database roles](docs/architecture/database-roles.md), [transaction boundaries](docs/architecture/command-transactions.md) and [tenant-scoped references](docs/architecture/relational-integrity.md). Implementations start unbound. The first system binding is permanent, even when an implementation is removed from an SSP.
+- **Operational responsibilities** retain [stable assignment identities](docs/architecture/responsibility-assignments.md) and a record of removals. Personal assignments start pending, including self-assignments. These records stay in the application and are excluded from OSCAL exports.
+- **Participation history** is at the [journal schema stage](docs/architecture/participation-journal.md) (29.1c4a). The application does not yet record participation events. Systems that predate activation have a gap in their history. **Missing history cannot demonstrate independence.**
+
+The next step (29.1c4b) is to write events and allocate their order in one transaction, including concurrent changes to SSP membership and rollbacks. Mandatory capture, resource permissions, confirmation of assignments, assessment types, personal separation of duties and a multi-user demo follow in later packages.
 
 ## Architecture
 
-Collaborative OSCAL is a **modular monolith**: Next.js / React / TypeScript frontend, Python / FastAPI backend, SQLAlchemy and PostgreSQL persistence, and browser BFF. It uses OpenID Connect and Docker Compose.
+Collaborative OSCAL is a modular monolith. The Next.js, React and TypeScript frontend uses a backend for frontend (BFF). The Python API uses FastAPI, SQLAlchemy and PostgreSQL. [OpenID Connect and tenant membership](docs/architecture/identity-and-access.md) underpin access outside the local demo.
 
-The main architectural principles are:
+A published AP references a specific published SSP version. Published results reference a specific AP version. Editing a working document leaves this history intact. New documents generally use OSCAL 1.2.1. Imported and historical documents retain their declared versions.
 
-- **OSCAL first:** Preserve OSCAL concepts, identifiers and document semantics wherever possible. Application-specific persistence, authorization and working-state concerns are modeled separately.
-- **Historical immutability:** Imported catalog revisions and published SSP/AP/AR snapshots are immutable. Later changes to shared data do not rewrite historical publications. Working records can continue evolving between publications.
-- **Explicit references:** Profile selections, catalog revisions, mappings, system components and implementations have typed, verifiable relationships. A matching title is not a matching identity.
-- **Independent assessments:** Sharing a safeguard, system component or implementation does not imply equivalent control requirements or identical findings.
-- **Concurrency and tenant isolation:** Mutable aggregates use the established optimistic-concurrency contract where implemented, with tenant-aware authorization; frontend conflict handling must not silently discard unsaved user work.
-- **Reuse before reinvention:** OSCAL processing uses Compliance Trestle behind an adapter boundary, official version-specific NIST JSON Schemas and application-specific integrity checks.
+### How this fits with OSCAL Compass
 
-New documents generally use OSCAL 1.2.1 under the project's supported authoring policy. Imported and historical artifacts retain their declared versions rather than being silently converted.
+Python lets the project reuse [Compliance Trestle](https://github.com/oscal-compass/compliance-trestle) through an [adapter](docs/adr/0002-oscal-adapter-boundary.md). Validation combines Trestle models, applicable NIST JSON Schemas and application-level integrity checks. Semantic validation remains incomplete.
+
+The browser-based workflow complements [OSCAL Compass](https://oscal-compass.dev/) tools such as [Agile Authoring](https://github.com/oscal-compass/compliance-trestle-agile-authoring) for GitOps. PostgreSQL holds the operational records. Teams can exchange supported OSCAL documents as JSON. [Compliance to Policy](https://github.com/oscal-compass/compliance-to-policy) is not integrated.
 
 See the [architecture overview](docs/architecture/overview.md), [domain model](docs/architecture/domain-model.md), [Architecture Decision Records](docs/adr/), [aggregate concurrency ADR](docs/adr/0022-aggregate-optimistic-concurrency.md), [SSP ADR](docs/adr/0017-system-security-plans.md), [AP ADR](docs/adr/0019-assessment-plans.md) and [AR ADR](docs/adr/0020-assessment-results.md).
 
-### Why Python? OSCAL Compass and Compliance Trestle
-
-Python was deliberately chosen for the backend to work with the existing OSCAL tooling ecosystem, especially [Compliance Trestle](https://github.com/oscal-compass/compliance-trestle), rather than implement a separate OSCAL processing stack or optimize solely for the maintainer's previous programming-language experience.
-
-[OSCAL Compass](https://oscal-compass.dev/) provides open-source tooling for OSCAL-based authoring, validation and automation. Trestle offers a Python CLI and SDK, while [Agile Authoring](https://github.com/oscal-compass/compliance-trestle-agile-authoring) supports GitOps-based collaborative authoring. Collaborative OSCAL builds on that ecosystem but is an **independent project**, not an OSCAL Compass subproject or an officially endorsed CNCF/LF initiative.
-
-Trestle's models and validation capabilities are kept behind a dedicated [adapter boundary (ADR 0002)](docs/adr/0002-oscal-adapter-boundary.md), complemented by official OSCAL schemas and application-level reference checks.
-
-Collaborative OSCAL explores a complementary, **browser-based and database-backed** workflow for stakeholders who do not work in Git every day. The application's operational source of truth is its database, not a Git repository. This does not reject GitOps or compliance-as-code; future integration with other OSCAL tools remains possible. [Compliance to Policy (C2P)](https://github.com/oscal-compass/compliance-to-policy) is not currently integrated.
-
-## Known limitations and roadmap
-
-The project is still an alpha: semantic validation is incomplete, fine-grained stakeholder authorization and separation of duties are not finished, several workflows are absent, and additional security and operational hardening is needed. Automated tests and architectural documentation do not establish production readiness.
-
-The **aggregate-level optimistic-concurrency rollout has been implemented and accepted** for the aggregates listed above. Some older ADR/guide rollout-status passages have not yet been synchronized with the completed implementation reviews; the architectural contract itself remains applicable.
-
-### Current and prospective work
-
-The order and exact scope of these items are subject to maintainer decisions:
-
-- Complete the manual Compliance Explorer acceptance walkthrough using the fictional demo data, then improve frontend information architecture and user experience.
-- Expand the Explorer beyond page-local Measures grouping; consider a Control/Profile difference view and richer, explicitly sourced cross-domain relationships.
-- Add shared Parties, Roles and Responsibilities management.
-- Introduce native OSCAL Inventory Items, broader assessment subjects and a system/inventory overview.
-- Support browser-based custom OSCAL Catalog authoring with explicit identity and revision semantics.
-- Develop a more curated cross-domain governance demonstration and broaden catalog availability where content rights permit.
-- Continue security, development verification, CI/release and operational hardening as risk and release needs require.
-
-### Longer-term plans
-
-- Shared, versioned assessment evidence and explicit cross-assessment reuse.
-- Risk management and POA&M workflows.
-- Improved OSCAL interoperability, portable document workflows and reporting.
-- Finer-grained authorization, review responsibilities and formal approvals.
-- Stronger semantic validation of objectives, methods, steps and reviewed scope.
-- Further Profile Resolution and parameter authoring.
-
 Schema-valid OSCAL documents do not by themselves establish regulatory compliance or guarantee interoperability with every OSCAL tool. See the [catalog import guide](docs/catalog-import.md), [Profile Resolution decision](docs/adr/0016-defer-profile-resolution.md) and [AI Governance interoperability findings](docs/architecture/ai-governance-demo-interoperability-findings-2026-11-17.md).
 
-### Path to beta
+## Roadmap and beta criteria
 
-**Beta gate:** There will be no beta release before
-(1) a documented consolidation and refactoring pass (AI-assisted work is allowed, but its scope, findings and decisions are written down), and
-(2) a human review of the result by an experienced Python/security reviewer other than the maintainer, with findings and responses published.
+Beyond ADR 0029, priorities under consideration include a system inventory using OSCAL Inventory Items, risk treatment and remediation tracking through Plans of Action and Milestones (POA&M). Other candidates include versioned evidence reuse, cross-page Explorer views, shared parties and roles, catalog authoring, Profile Resolution and richer semantic checks. Scope and timing remain open.
 
-## Development and verification
+Before a beta release, the project requires both of the following.
 
-Development is **human-led and substantially AI-assisted**, including agentic coding tools. The founder and maintainer has a background in **backend development with Java and C**, software architecture and governance, but does **not** claim extensive hands-on Python experience. The choice of Python is intentional for ecosystem and reuse reasons, as described above; AI assistance is part of the implementation workflow, not the rationale for the language choice.
+1. A documented consolidation and refactoring pass covering scope, findings and decisions.
+2. Independent human review by an experienced Python and security reviewer other than the maintainer, with findings and responses published.
 
-The maintainer retains responsibility for product direction, architecture, acceptance and releases. AI tools assist with specification, coding, analysis and reviews. Changes are evaluated through human-led review, focused automated tests and documented architectural decisions, but **not all generated code has been independently or manually audited**. Neither green tests nor AI review replace independent code and security reviews. Contributions from experienced Python developers and reviewers are particularly welcome.
+## Development and contributions
 
-The repository includes backend and frontend suites, PostgreSQL integration tests, CI configuration and reproducible development procedures. The [Assessment Results compatibility notes](docs/architecture/assessment-results-compatibility-probes-2026-11-17.md) document additional development checks. Historical test reports are not release certification; execute the current checks and manual workflows described in the [development guide](docs/development.md). Further AI-use expectations are in [AI_USAGE.md](AI_USAGE.md).
+Development is **human-led and substantially AI-assisted**. The creator and maintainer brings experience in Java and C backend development, architecture and governance, with less hands-on experience in Python. The maintainer owns product direction, architectural decisions, acceptance and releases. AI tools assist with specifications, implementation and review. Some generated code still awaits independent manual review.
 
-## Project governance and contribution
+We especially welcome Python and security reviews, reproducible OSCAL interoperability cases and feedback from practitioners working across governance domains. Use fictional or sanitized examples. Sign off each commit with `git commit -s`.
+
+CI runs API checks and PostgreSQL integration tests with separate database roles on pushes and pull requests. See the [development guide](docs/development.md) for backend and frontend checks and the [Assessment Results compatibility notes](docs/architecture/assessment-results-compatibility-probes-2026-11-17.md) for interoperability examples.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for contribution requirements, [MAINTAINERS.md](MAINTAINERS.md) for maintainer responsibilities and [SECURITY.md](SECURITY.md) for responsible vulnerability reporting. Project use of AI and contributor expectations are documented in [AI_USAGE.md](AI_USAGE.md).
 
