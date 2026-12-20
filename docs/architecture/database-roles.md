@@ -124,7 +124,7 @@ run only as triggers. Requirements for these and any future definer function: ow
 | `profiles` | SELECT, INSERT; UPDATE(title, document, updated_at, concurrency_version) | none |
 | `profile_imports` | SELECT, INSERT; UPDATE(position, active) | none |
 | `mapping_collections`, `component_definitions` | SELECT, INSERT, DELETE; UPDATE(document, updated_by, updated_at, concurrency_version) | none |
-| `system_journal_heads`, `participation_events` | none (owner-only; 29.1c4a including correction `c6d4a8e2f0b1`, see [participation-journal.md](participation-journal.md)) | none |
+| `system_journal_heads`, `participation_events` | none (owner-only; 29.1c4a including corrections `c6d4a8e2f0b1` and `e8b2f4c6d0a3`, see [participation-journal.md](participation-journal.md)) | none |
 | `control_implementations` | SELECT; INSERT on every column except `provenance_complete`, `system_id` and `system_component_id` (29.1c4a; PO decision B: created unbound); UPDATE(description, status, evidence_references, oscal_implementation_status, oscal_status_explanation, system_id¹, system_component_id¹, updated_by, updated_at, concurrency_version) | none |
 | `information_systems` | SELECT, INSERT; UPDATE(name, description, system_boundary, system_ids, information_types, operational_status, status_remarks, security_sensitivity_level, updated_by, updated_at, concurrency_version) | none |
 | `system_components` | SELECT, INSERT; UPDATE(component, updated_by, updated_at, concurrency_version) | none |

@@ -5,7 +5,8 @@ Status: **schema and coverage foundation only. Not activated. Not yet accepted.*
 implementation provenance marker; the forward correction `c6d4a8e2f0b1` (review findings
 F-01–F-03 and association identity) completes the structural event integrity and implements
 the two approved Product Owner decisions (A: unique changed columns; B: unbound
-implementation creation). **No production
+implementation creation); the forward correction `e8b2f4c6d0a3` orders association facts
+by System journal position instead of `occurred_at`. **No production
 code path captures participation events in 29.1c4a**, no coverage becomes `complete`, and no
 event position is allocated. No claim is made that ADR 0029 capture, participation
 evaluation or personal SoD is implemented. Milestone boundaries: see
@@ -131,9 +132,19 @@ SSPs, APs and ARs have no supported physical deletion. SSP associations are deli
   (`uq_participation_events_association`). `trg_participation_event_association` (AFTER
   INSERT, after FK and CHECK evaluation) requires that an attach describes an existing
   association row exactly (tenant, ID, SSP, implementation, System — ADR 0029 §7 captures
-  attach from NEW), that all facts of one identity agree on SSP, implementation and System,
-  and that nothing is attached after a detach of the same identity. A detach without a
-  captured attach is valid (legacy associations; no fabricated attach).
+  attach from NEW), that all facts of one identity agree on tenant, SSP, implementation and
+  System, that nothing is attached after a recorded detach of the same identity (neither a
+  reattachment nor a fabricated earlier attach), and that a detach is positioned after the
+  recorded attach: `attach.system_position < detach.system_position`. Positions are
+  compared only after the identity — and therefore the tenant-qualified System — agrees. A
+  detach without a captured attach is valid (legacy associations; no fabricated attach).
+- **Ordering authority:** the System-local journal position orders System-routed facts
+  (ADR 0029 §7: gapless, commit order within a System; §10: cut-off through the head
+  position). `occurred_at` is database-generated observation metadata
+  (`clock_timestamp()`); facts may legitimately share a timestamp and clock adjustments may
+  invert timestamps relative to positions, so no structural rule, preflight finding or
+  verification orders facts by `occurred_at`. Serializing concurrent association
+  mutations is 29.1c4b (TB-ADR29-12).
 
 ### First-binding cardinality
 
@@ -187,6 +198,19 @@ that revision was verifiably applied only to disposable test databases: the pers
 database was confirmed at `a7c3e9f1b5d2` (29.1c3) on 2026-12-20, and the local demo image that
 had been built with the earlier `c6d4a8e2f0b1` content was rebuilt so that no artifact carries
 a divergent definition under the same revision ID.
+
+`e8b2f4c6d0a3` (head) is a forward correction of `c6d4a8e2f0b1`, which has since been
+published (committed and pushed) and is therefore not rewritten. Independent architecture
+review: association ordering. It replaces only `verify_participation_association`
+(`CREATE OR REPLACE`; owner, ACL, SECURITY INVOKER, trigger and WHEN clause unchanged) with
+the position rule above. Preflight: the function must still be the exact `c6d4a8e2f0b1`
+definition with its trigger enabled (schema), and no recorded pair may violate the position
+order (`association_detach_not_after_attach`, both event IDs; never repaired). Residual: the
+published `c6d4a8e2f0b1` preflight still compares `occurred_at` for association facts recorded
+at `f3b8c2d6a9e4`; such facts cannot be produced operationally (no writer before
+activation). A blocked database is resolved explicitly, never by repair. Its downgrade restores
+the exact `c6d4a8e2f0b1` function (refused on drift) and keeps all events; only a
+structural guarantee is removed.
 
 Downgrades refuse (and change nothing) while journal evidence exists: `c6d4a8e2f0b1` with any
 participation event; `f3b8c2d6a9e4` with events, an allocated position, a `complete` head or

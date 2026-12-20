@@ -64,8 +64,11 @@ ALEMBIC_INI = Path(__file__).parents[3] / "alembic.ini"
 ASSIGNMENT_HEAD = "a7c3e9f1b5d2"
 JOURNAL_HEAD = "f3b8c2d6a9e4"
 # Forward structural integrity correction of the (unaccepted) foundation, including PO
-# decisions A (unique changed columns) and B (unbound implementation creation); head.
+# decisions A (unique changed columns) and B (unbound implementation creation).
 INTEGRITY_HEAD = "c6d4a8e2f0b1"
+# Forward correction of the published integrity revision: association facts are ordered by
+# System journal position, never by occurred_at; head.
+ORDERING_HEAD = "e8b2f4c6d0a3"
 HEADS = "system_journal_heads"
 EVENTS = "participation_events"
 JOURNAL_TABLES = (HEADS, EVENTS)
@@ -316,8 +319,9 @@ class _Bases:
 
 def test_f01_single_alembic_head_is_the_journal_foundation() -> None:
     script = ScriptDirectory.from_config(Config(str(ALEMBIC_INI)))
-    # The foundation is completed by its forward integrity correction (single head).
-    assert script.get_heads() == [INTEGRITY_HEAD]
+    # The foundation is completed by its forward corrections (single head).
+    assert script.get_heads() == [ORDERING_HEAD]
+    assert script.get_revision(ORDERING_HEAD).down_revision == INTEGRITY_HEAD
     assert script.get_revision(INTEGRITY_HEAD).down_revision == JOURNAL_HEAD
     assert script.get_revision(JOURNAL_HEAD).down_revision == ASSIGNMENT_HEAD
 
@@ -326,7 +330,7 @@ def test_f01_clean_installation_creates_the_expected_schema(db_engine: Engine) -
     with _isolated_schema(db_engine) as (connection, config, schema):
         command.upgrade(config, "head")
         assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == (
-            INTEGRITY_HEAD
+            ORDERING_HEAD
         )
         columns = _columns(connection, schema)
         assert columns[HEADS] == ["tenant_id", "system_id", "last_position", "coverage_origin"]

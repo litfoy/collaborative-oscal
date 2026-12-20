@@ -13,6 +13,7 @@ migration rehearsals run in isolated, rolled-back schemas.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -38,6 +39,7 @@ from tests.test_participation_journal_postgres import (
     HEADS,
     INTEGRITY_HEAD,
     JOURNAL_HEAD,
+    ORDERING_HEAD,
     ROUTING,
     UNIQUE_VIOLATION,
     _assignment,
@@ -608,6 +610,52 @@ def test_association_events_identify_one_consistent_association(
         assert _event_rejected(connection, _association(world, second, 78)) == mismatch
 
 
+def test_association_detach_must_follow_attach_in_system_journal_order(
+    world: _World, owner_engine: Engine
+) -> None:
+    """Ordering authority is the System-local journal position (ADR 0029 §7, §10), never the
+    observation timestamp: a detach recorded later (later ``occurred_at``) but positioned
+    before the recorded attach of the same association is rejected."""
+    first, second = world.association, world.second_association
+    order = (CHECK_VIOLATION, ASSOCIATION)
+    with _owner_transaction(owner_engine) as connection:
+        _event_accepted(connection, _association(world, first, 90))
+        for position in (89, 1):
+            detach = _association(world, first, position, operation="delete")
+            assert _event_rejected(connection, detach) == order, position
+        _event_accepted(connection, _association(world, first, 91, operation="delete"))
+        stored = connection.execute(
+            text(
+                f"SELECT operation, system_position FROM {EVENTS} "  # noqa: S608
+                "WHERE subject_id = :s ORDER BY system_position"
+            ),
+            {"s": first[0]},
+        ).all()
+        assert [tuple(row) for row in stored] == [("insert", 90), ("delete", 91)]
+
+        # Legacy detach without captured attach stays valid; no attach can follow it — neither
+        # a reattachment (later position) nor a fabricated earlier attach (earlier position).
+        _event_accepted(connection, _association(world, second, 95, operation="delete"))
+        for position in (94, 96):
+            assert _event_rejected(connection, _association(world, second, position)) == order, (
+                position
+            )
+
+
+def test_association_verification_does_not_use_observation_timestamps(
+    owner_engine: Engine,
+) -> None:
+    with owner_engine.connect() as connection:
+        source = connection.execute(
+            text(
+                "SELECT prosrc FROM pg_proc WHERE proname = 'verify_participation_association' "
+                "AND pronamespace = 'public'::regnamespace"
+            )
+        ).scalar_one()
+    assert "occurred_at" not in source
+    assert "system_position" in source
+
+
 def test_association_check_runs_after_relational_constraints(
     world: _World, owner_engine: Engine
 ) -> None:
@@ -628,7 +676,8 @@ def test_association_check_runs_after_relational_constraints(
 
 def test_integrity_revision_is_the_single_head_after_the_foundation() -> None:
     script = ScriptDirectory.from_config(Config(str(ALEMBIC_INI)))
-    assert script.get_heads() == [INTEGRITY_HEAD]
+    assert script.get_heads() == [ORDERING_HEAD]
+    assert script.get_revision(ORDERING_HEAD).down_revision == INTEGRITY_HEAD
     assert script.get_revision(INTEGRITY_HEAD).down_revision == JOURNAL_HEAD
     assert script.get_revision(JOURNAL_HEAD).down_revision == ASSIGNMENT_HEAD
 
@@ -839,6 +888,208 @@ def test_preflight_rejects_incompatible_foundation_events_without_repair(
         )
         assert _columns(connection, schema) == columns
         assert _fingerprints(connection, schema, columns) == before
+
+
+OBSERVED = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
+
+
+def _plant_observed(connection: Connection, values: dict[str, Any], occurred_at: datetime) -> None:
+    """Rehearsal-only fixture with a chosen observation timestamp: the protect trigger
+    otherwise replaces ``occurred_at`` with ``clock_timestamp()``. Only that trigger is
+    bypassed (the association verification still runs) and it is re-enabled at once."""
+    connection.exec_driver_sql(
+        f"ALTER TABLE {EVENTS} DISABLE TRIGGER trg_participation_event_protect"
+    )
+    _plant(connection, {**values, "occurred_at": occurred_at})
+    connection.exec_driver_sql(
+        f"ALTER TABLE {EVENTS} ENABLE TRIGGER trg_participation_event_protect"
+    )
+
+
+def _plant_association_pair(
+    connection: Connection,
+    graph: RuntimeGraph,
+    attach: tuple[int, datetime],
+    detach: tuple[int, datetime],
+) -> tuple[UUID, dict[str, dict[str, Any]]]:
+    """Record attach, then detach, of the graph's real SSP association (positions and
+    observation timestamps as given)."""
+    ids = graph.ids
+    association = connection.execute(
+        text(
+            "SELECT id FROM system_security_plan_implementations WHERE tenant_id = :t "
+            "AND system_security_plan_id = :p AND implementation_id = :i"
+        ),
+        {"t": graph.tenant_id, "p": ids["ssp_id"], "i": ids["implementation_id"]},
+    ).scalar_one()
+    planted: dict[str, dict[str, Any]] = {}
+    for operation, (position, observed) in (("insert", attach), ("delete", detach)):
+        planted[operation] = {
+            "id": uuid4(),
+            "tenant_id": graph.tenant_id,
+            "system_id": ids["system_id"],
+            "system_position": position,
+            "actor_id": graph.actor_id,
+            "actor_kind": "human",
+            "operation_label": "probe.fixture",
+            "implementation_id": ids["implementation_id"],
+            "subject_type": "system_security_plan_implementation",
+            "subject_id": association,
+            "operation": operation,
+            "event_category": "association",
+            "system_security_plan_id": ids["ssp_id"],
+        }
+        _plant_observed(connection, planted[operation], observed)
+    return association, planted
+
+
+# --- Migration e8b2f4c6d0a3 (association ordering by System position) ----------------------
+
+
+@pytest.mark.parametrize(
+    ("attach", "detach", "consistent"),
+    [
+        pytest.param((3, OBSERVED), (4, OBSERVED), True, id="identical timestamps"),
+        pytest.param(
+            (3, OBSERVED), (4, OBSERVED - timedelta(hours=1)), True, id="clock moved backwards"
+        ),
+        pytest.param(
+            (4, OBSERVED), (3, OBSERVED + timedelta(hours=1)), False, id="detach positioned first"
+        ),
+        pytest.param(
+            (4, OBSERVED), (3, OBSERVED), False, id="detach positioned first, same timestamp"
+        ),
+    ],
+)
+def test_association_preflight_orders_by_system_position_not_occurred_at(
+    attach: tuple[int, datetime],
+    detach: tuple[int, datetime],
+    consistent: bool,
+    db_engine: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with _isolated_schema(db_engine) as (connection, config, schema):
+        graph = _populate(connection, monkeypatch, config)
+        command.upgrade(config, INTEGRITY_HEAD)
+        # The published c6d4a8e2f0b1 verification accepts the inverted pair (the defect).
+        association, planted = _plant_association_pair(connection, graph, attach, detach)
+        columns = _columns(connection, schema)
+        before = _fingerprints(connection, schema, columns)
+        catalog = _catalog(connection, schema)
+        if consistent:
+            command.upgrade(config, ORDERING_HEAD)
+            version = ORDERING_HEAD
+        else:
+            with pytest.raises(Exception, match="ordering preflight failed") as error:
+                command.upgrade(config, ORDERING_HEAD)
+            message = str(error.value)
+            assert f"[data] association_detach_not_after_attach ({EVENTS}): " in message
+            assert all(str(event["id"]) in message for event in planted.values())
+            assert "[schema]" not in message
+            assert _catalog(connection, schema) == catalog  # nothing was changed
+            version = INTEGRITY_HEAD
+        assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == (
+            version
+        )
+        rows = connection.execute(
+            text(
+                f"SELECT operation, system_position, occurred_at FROM {EVENTS} "  # noqa: S608
+                "WHERE subject_id = :s ORDER BY operation"
+            ),
+            {"s": association},
+        ).all()
+        assert [tuple(row) for row in rows] == [
+            ("delete", detach[0], detach[1]),
+            ("insert", attach[0], attach[1]),
+        ]  # evidence is never rewritten
+        assert _fingerprints(connection, schema, columns) == before
+
+
+@pytest.mark.parametrize(
+    ("drift", "finding"),
+    [
+        (
+            "CREATE OR REPLACE FUNCTION verify_participation_association() RETURNS trigger "
+            "LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END; $$",
+            "function verify_participation_association differs from its expected definition",
+        ),
+        (
+            f"ALTER TABLE {EVENTS} DISABLE TRIGGER trg_participation_event_association",
+            f"prerequisite trigger {EVENTS}.trg_participation_event_association is not enabled",
+        ),
+        (
+            f"DROP TRIGGER trg_participation_event_association ON {EVENTS}",
+            f"prerequisite trigger {EVENTS}.trg_participation_event_association is missing",
+        ),
+    ],
+)
+def test_ordering_preflight_reports_schema_drift(
+    drift: str, finding: str, db_engine: Engine
+) -> None:
+    with _isolated_schema(db_engine) as (connection, config, schema):
+        command.upgrade(config, INTEGRITY_HEAD)
+        connection.exec_driver_sql(drift)
+        catalog = _catalog(connection, schema)
+        with pytest.raises(Exception, match="ordering preflight failed") as error:
+            command.upgrade(config, ORDERING_HEAD)
+        assert f"[schema] {finding}" in str(error.value)
+        assert _catalog(connection, schema) == catalog
+
+
+def test_ordering_revision_keeps_function_privileges_and_downgrades_exactly(
+    db_engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with _isolated_schema(db_engine) as (connection, config, schema):
+        command.upgrade(config, INTEGRITY_HEAD)
+        fresh = _catalog(connection, schema)
+    privileges = (
+        "SELECT pg_get_userbyid(p.proowner), p.proacl::text, p.prosecdef, p.proconfig::text "
+        "FROM pg_proc p WHERE p.proname = 'verify_participation_association' "
+        "AND p.pronamespace = to_regnamespace(:schema)"
+    )
+    with _isolated_schema(db_engine) as (connection, config, schema):
+        graph = _populate(connection, monkeypatch, config)
+        command.upgrade(config, INTEGRITY_HEAD)
+        before = tuple(connection.execute(text(privileges), {"schema": schema}).one())
+        command.upgrade(config, ORDERING_HEAD)
+        assert tuple(connection.execute(text(privileges), {"schema": schema}).one()) == before
+        acl = str(before[1])
+        assert before[1] is not None  # NULL would mean the default PUBLIC EXECUTE
+        assert before[2] is False  # SECURITY INVOKER
+        assert not any(entry.startswith("=") for entry in acl.strip("{}").split(","))  # no PUBLIC
+        # Recorded facts survive a downgrade (only a structural guarantee is removed).
+        association, _ = _plant_association_pair(connection, graph, (3, OBSERVED), (4, OBSERVED))
+        command.downgrade(config, INTEGRITY_HEAD)
+        assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == (
+            INTEGRITY_HEAD
+        )
+        assert (
+            connection.execute(
+                text(f"SELECT count(*) FROM {EVENTS} WHERE subject_id = :s"),  # noqa: S608
+                {"s": association},
+            ).scalar_one()
+            == 2
+        )
+        assert tuple(connection.execute(text(privileges), {"schema": schema}).one()) == before
+        downgraded = _catalog(connection, schema)
+    assert all(fresh.values())
+    assert downgraded == fresh  # exact c6d4a8e2f0b1 function definition restored
+
+
+def test_ordering_downgrade_refuses_on_function_drift(db_engine: Engine) -> None:
+    with _isolated_schema(db_engine) as (connection, config, schema):
+        command.upgrade(config, ORDERING_HEAD)
+        connection.exec_driver_sql(
+            "CREATE OR REPLACE FUNCTION verify_participation_association() RETURNS trigger "
+            "LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END; $$"
+        )
+        catalog = _catalog(connection, schema)
+        with pytest.raises(Exception, match="Refusing to restore the previous association"):
+            command.downgrade(config, INTEGRITY_HEAD)
+        assert _catalog(connection, schema) == catalog
+        assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == (
+            ORDERING_HEAD
+        )
 
 
 @pytest.mark.parametrize(
