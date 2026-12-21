@@ -38,7 +38,9 @@ Open [http://localhost:3000](http://localhost:3000). The local demo uses one sha
 
 The demo includes NIST SP 800-53, a catalog based on the [NIST AI RMF Generative AI Profile](https://www.nist.gov/publications/artificial-intelligence-risk-management-framework-generative-artificial-intelligence) and EU AI Act content. Example mappings show relationships between controls. They establish neither legal equivalence nor regulatory compliance. The evidence links are fictional.
 
-[Demo setup and troubleshooting](docs/architecture/ai-governance-demo-seed.md) · [Catalog provenance](examples/catalogs/nist-ai-rmf-gen-ai-1.0.0-catalog.provenance.json) · [Development guide](docs/development.md)
+Fresh demos import the unmodified [NIST GenAI](examples/catalogs/nist-ai-rmf-gen-ai-1.0.0-catalog.provenance.json) and [EU AI Act](examples/catalogs/eu_ai_act_catalog.provenance.json) OSCAL catalogs. Completed demos retain their historical revisions. EU catalog summaries are not authoritative legal text.
+
+[Demo setup and troubleshooting](docs/architecture/ai-governance-demo-seed.md) · [Development guide](docs/development.md)
 
 ## What works today
 

@@ -4650,13 +4650,6 @@
               "href": "https://eur-lex.europa.eu/legal-content/EN/TXT/PDF/?uri=OJ:L_202401689",
               "media-type": "application/pdf"
             }
-          ],
-          "props": [
-            {
-              "name": "type",
-              "value": "regulation",
-              "ns": "http://csrc.nist.gov/ns/oscal"
-            }
           ]
         },
         {
@@ -4689,13 +4682,6 @@
             },
             {
               "href": "http://data.europa.eu/eli/reg/2026/1744/oj"
-            }
-          ],
-          "props": [
-            {
-              "name": "type",
-              "value": "regulation",
-              "ns": "http://csrc.nist.gov/ns/oscal"
             }
           ]
         }

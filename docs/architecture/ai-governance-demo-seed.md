@@ -2,6 +2,42 @@
 
 This note records lifecycle verification commands and empirical outcomes for the AI governance demo seed.
 
+## Current catalog policy (2026-12-21)
+
+Fresh demos import the unmodified [OSCAL Compass catalog](../../examples/catalogs/nist-ai-rmf-gen-ai-1.0.0-catalog.provenance.json)
+and [eu-ai-act-oscal catalog](../../examples/catalogs/eu_ai_act_catalog.provenance.json) into separate
+logical catalogs, even if user imports share their UUIDs. Neither patches nor runtime enrichment
+are needed for the twelve mapping pairs. They would create different content under upstream
+identities. The original [NIST AI 600-1 publication](https://doi.org/10.6028/NIST.AI.600-1) is
+guidance; EU catalog restatements are non-authoritative. Consult the [Official Journal](https://eur-lex.europa.eu/eli/reg/2024/1689/oj/eng).
+
+Both CLI commands verify local release pins, raw checksums, provenance, schema, UUID and OSCAL
+version on every run, without network access. Use `--catalog-provenance-file` for NIST and
+`--eu-ai-act-provenance-file` for EU (defaults to the EU catalog's adjacent `.provenance.json`).
+The dated commands and results below describe the earlier seed, not current acceptance evidence.
+
+### Release integrity and updates
+
+For each of the two demo catalogs, `_APPROVED_ARTIFACTS` in
+`apps/api/app/application/ai_governance_demo.py` pins two independent raw-byte SHA-256
+digests: the catalog and its provenance manifest. Every startup, including a no-op rerun,
+checks the manifest before parsing it. The catalog must match both the manifest's reported
+checksums and the application's separate catalog pin. Each file is read once; validation and
+import use those same bytes offline. Even whitespace or line-ending changes are rejected.
+On mismatch, restore the reviewed release files rather than regenerating pins at startup.
+
+These checks detect changes relative to trusted application code. They do not verify a
+publisher's identity or digital signature, or protect against changes to that code itself.
+
+1. For a proposed update, compare the upstream artifact at its immutable commit with the
+   bundled bytes. Review source links, attribution, license, applicable NOTICE and notes.
+   For catalog changes, also review OSCAL identity, supported version and mapping endpoints.
+2. Independently review the final catalog and sidecar, then calculate `shasum -a 256` on
+   both files. Update only the affected release pins alongside the approved files. A
+   manifest-only edit still requires review and a new manifest pin, not a catalog change.
+3. Run integrity, import, mapping and historical seed regressions. Rebuild the demo image,
+   verify all four file hashes inside it, and test fresh and repeated offline initialization.
+
 ## Supported Docker Compose startup
 
 From the repository root:
@@ -89,9 +125,14 @@ than the fictional assessment dates.
 
 ## Existing demo installations
 
-The corrected scenario applies to fresh demo initialization only.
+Complete installations retain their current revisions, latest selections, mappings, catalog
+metadata and historical exports, including previously enriched content. No automatic reimport
+or metadata backfill occurs. A core-only installation adds the missing coverage extension
+using the original EU bundle and the NIST revision pinned by its published SSP, not the latest
+revision. Missing or ambiguous historical baselines and inconsistent coverage fail closed.
+The existing missing-marker recovery applies only to otherwise complete coverage.
 
-- A tenant that already carries the `ai-governance-demo-v1` seed marker keeps its
+- A fully initialized tenant that carries both seed markers keeps its
   original System, Component Definitions, and published SSP, Assessment Plan and
   Assessment Results versions. A repeated seed run is a no-op and never modifies,
   deletes or replaces published immutable versions.

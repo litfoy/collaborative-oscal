@@ -85,6 +85,14 @@ References:
   `examples/catalogs/nist-ai-rmf-gen-ai-1.0.0-catalog.json`
   with provenance file
   `examples/catalogs/nist-ai-rmf-gen-ai-1.0.0-catalog.provenance.json`.
+- EU AI Act catalog: `examples/catalogs/eu_ai_act_catalog.provenance.json` and
+  [original upstream notice](../LICENSES/eu-ai-act-oscal-NOTICE.txt).
+- LIC-018: both current OSCAL representations are byte-identical to their pinned
+  Apache-2.0 upstream files. Retain the license and applicable notices; see
+  [third-party notices](../THIRD_PARTY_NOTICES.md). This is not a licensing statement
+  about the underlying legislation or guidance. Previously enriched revisions remain
+  exportable. Review applicable Apache-2.0 §4 modification notices and attribution
+  before redistributing those historical files; restoration does not relabel them.
 - BSI Grundschutz++ catalog copies:
     - `examples/catalogs/Grundschutz++-resolved_catalog.json`
     - `apps/api/tests/fixtures/Grundschutz++-resolved_catalog.json`

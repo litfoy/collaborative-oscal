@@ -218,6 +218,22 @@ def test_catalog_import_http_authorization_and_revisions(client, world) -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "filename", ["eu_ai_act_catalog.json", "nist-ai-rmf-gen-ai-1.0.0-catalog.json"]
+)
+def test_unmodified_governance_catalog_http_round_trip(client, world, filename: str) -> None:
+    base = _base(world.tenant_a.id)
+    raw = (EXAMPLES / filename).read_bytes()
+    headers = {**world.headers("editor"), "Content-Type": "application/json"}
+    response = client.post(f"{base}/import", content=raw, headers=headers)
+    assert response.status_code == 200
+    result = response.json()
+    url = f"{base}/{result['catalog_id']}/revisions/{result['revision_id']}/export"
+    exported = client.get(url, headers=headers)
+    assert exported.status_code == 200
+    assert exported.json() == json.loads(raw)
+
+
 def test_catalog_listing_pagination_and_search(client, world) -> None:
     headers = world.headers("alice")
     listing = client.get(_base(world.tenant_a.id), headers=headers).json()
@@ -1065,12 +1081,8 @@ def test_implementation_register_preserves_original_revision_and_scope(
     assert updated.status_code == 200, updated.text
     first = updated.json()
     assert {
-        (entry["kind"], entry["user_id"], entry["role"])
-        for entry in first["responsibilities"]
-    } == {
-        (entry["kind"], entry["user_id"], entry["role"])
-        for entry in changed["responsibilities"]
-    }
+        (entry["kind"], entry["user_id"], entry["role"]) for entry in first["responsibilities"]
+    } == {(entry["kind"], entry["user_id"], entry["role"]) for entry in changed["responsibilities"]}
     assert client.get(f"{path}/{second['id']}", headers=reader).json()["description"] == (
         "Organization-specific"
     )

@@ -1,0 +1,5 @@
+# Demo release pins cover exact upstream catalog and reviewed manifest bytes.
+examples/catalogs/eu_ai_act_catalog.json -text
+examples/catalogs/eu_ai_act_catalog.provenance.json -text
+examples/catalogs/nist-ai-rmf-gen-ai-1.0.0-catalog.json -text
+examples/catalogs/nist-ai-rmf-gen-ai-1.0.0-catalog.provenance.json -text

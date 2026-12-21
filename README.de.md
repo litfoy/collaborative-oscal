@@ -38,7 +38,9 @@ docker compose up --build -d
 
 Die Demo enthält NIST SP 800-53, einen Katalog auf Basis des [NIST AI RMF Generative AI Profile](https://www.nist.gov/publications/artificial-intelligence-risk-management-framework-generative-artificial-intelligence) und Inhalte zum EU AI Act. Beispielhafte Zuordnungen zeigen Beziehungen zwischen Anforderungen. Sie belegen weder rechtliche Gleichwertigkeit noch regulatorische Konformität. Die Nachweislinks sind fiktiv.
 
-[Demo und Fehlerbehebung](docs/architecture/ai-governance-demo-seed.md) · [Herkunft des Katalogs](examples/catalogs/nist-ai-rmf-gen-ai-1.0.0-catalog.provenance.json) · [Entwicklerleitfaden](docs/development.md)
+Neue Demos importieren die unveränderten OSCAL-Kataloge zu [NIST GenAI](examples/catalogs/nist-ai-rmf-gen-ai-1.0.0-catalog.provenance.json) und zum [EU AI Act](examples/catalogs/eu_ai_act_catalog.provenance.json). Vollständig eingerichtete Demos behalten ihre bisherigen Revisionen. Die Zusammenfassungen im EU-Katalog sind keine verbindlichen Rechtstexte.
+
+[Demo und Fehlerbehebung](docs/architecture/ai-governance-demo-seed.md) · [Entwicklerleitfaden](docs/development.md)
 
 ## Aktueller Funktionsumfang
 

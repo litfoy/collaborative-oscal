@@ -8,8 +8,8 @@
   "license_identifier": "Apache-2.0",
   "attribution": "eu-ai-act-oscal contributors",
   "upstream_sha256": "54fc233fdc4810227be28efd08dd1b0dca7b1eb85b55a337d5d0ad15062243f5",
-  "bundled_sha256": "fe586104db2a3f783694a942ffa169805868638dc5d05530841f226d15655312",
-  "redistributed_unmodified": false,
-  "notes": "Bundled for EU AI Act demonstration and mapping workflows. The upstream catalog is preserved with native OSCAL metadata and controls; this bundle adds native OSCAL type=regulation properties to the two regulation resources in back matter. The upstream NOTICE states that condensed restatements are not authoritative and directs users to the European Union Official Journal.",
+  "bundled_sha256": "54fc233fdc4810227be28efd08dd1b0dca7b1eb85b55a337d5d0ad15062243f5",
+  "redistributed_unmodified": true,
+  "notes": "Apache-2.0 applies to the OSCAL representation. Its condensed restatements are not authoritative. See LICENSES/eu-ai-act-oscal-NOTICE.txt and the Publications Office of the European Union: https://eur-lex.europa.eu/eli/reg/2024/1689/oj/eng",
   "bundled_location": "examples/catalogs/eu_ai_act_catalog.json"
 }
