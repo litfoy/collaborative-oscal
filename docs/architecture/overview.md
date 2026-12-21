@@ -49,6 +49,30 @@ Follow the root [README](../../README.md): copy `.env.example`, start PostgreSQL
 
 Secrets belong in local ignored environment files or a deployment secret manager. Compose binds PostgreSQL and optional development Keycloak to loopback. Production requires externally managed secrets, TLS and deployment-specific network controls, backups, audit-log retention, monitoring, and provider-specific access-token profile configuration; this repository does not provide production deployment hardening.
 
+## Publisher independence and source fidelity
+
+Collaborative OSCAL treats OSCAL as its native information model and interoperability standard.
+
+The application MUST support conformant OSCAL documents within its declared model, version and functional support scope, independently of their publisher.
+
+Missing optional OSCAL elements MUST NOT prevent otherwise supported document processing.
+
+Publisher-specific conventions, proprietary extensions and locally enriched metadata MUST NOT become implicit prerequisites for standard OSCAL functionality.
+
+Imported source documents MUST preserve their original OSCAL content, document identity and declared metadata.
+
+Application-specific metadata and derived projections MUST remain distinguishable from authoritative source content.
+
+Any intentional creation of an enriched or modified document must preserve traceability to its source and follow the applicable OSCAL document identity and versioning requirements.
+
+These principles apply equally to externally imported documents, bundled examples, demonstration data and automated import workflows.
+
+Related architectural decisions:
+
+- [ADR 0002 – OSCAL adapter boundary](../adr/0002-oscal-adapter-boundary.md)
+- [ADR 0004 – OSCAL revision snapshots](../adr/0004-relational-metadata-and-oscal-jsonb.md)
+- [ADR 0012 – Version-specific OSCAL validation](../adr/0012-oscal-versioned-schemas.md)
+
 ## Open architectural decisions
 
 - When should the initial shared-schema tenant model be supplemented by stronger
