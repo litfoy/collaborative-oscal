@@ -68,24 +68,46 @@ retain their original licenses.
 
 ## Dependency license inventories
 
-The dependency license inventories are generated from lockfiles and normalized to
-workspace-relative paths:
+The committed inventories are generated from different evidence sources and
+normalized to workspace-relative paths:
 - `docs/npm-license-inventory.json`
 - `docs/python-license-inventory.runtime.json`
 - `docs/python-license-inventory.dev-and-runtime.json`
+
+The npm inventory is produced by `license-checker` scanning the locally installed
+dependency tree; the generator does not use a lockfile-only scan. The Python
+inventories are produced by `pip-licenses` scanning temporary environments
+synchronized from `uv.lock`, with platform/environment markers applied for the
+generation host. The runtime inventory excludes development dependencies; the
+development-and-runtime inventory includes them. These are not interchangeable
+with the lockfile or proof of the contents of a particular distributed artifact.
+See `docs/license-compliance-assessment.md` for scope and limitations.
 
 Generation/normalization scripts:
 - `scripts/normalize_license_inventory_paths.py`
 - commands in `docs/dependency-upgrade-progress.md`
 
-## Copyleft and exception licenses requiring review
+## License terms requiring review
 
-The following dependency licenses were detected and need explicit maintainer/legal
-review before making broad redistribution claims:
+The following license terms require review for the intended distribution model;
+their presence is not, by itself, a conclusion that a dependency is incompatible:
 - LGPL: `paramiko`, `psycopg`, `psycopg-binary`, `@img/sharp-libvips-darwin-arm64`
-- MPL-2.0: `certifi`, `orjson`, `axe-core`
+- MPL-2.0: `certifi`, `axe-core`
+- orjson 3.13.0: `MPL-2.0 AND (Apache-2.0 OR MIT)`
 - CC-BY-4.0: `caniuse-lite`
-- BlueOak-1.0.0: `@isaacs/nonrecursive-glob-match`
+- BlueOak-1.0.0: `minimatch` 11.0.9, `lru-cache` 11.5.3, and
+  `@isaacs/nonrecursive-glob-match` 1.1.0, as resolved in the current npm lockfile.
+  The license obligations, inclusion in any particular distribution, and CNCF
+  allowlist policy assessment are distinct questions. BlueOak-1.0.0 is not
+  characterized as incompatible solely because it warrants further policy review.
+
+The orjson expression is confirmed by its [version-specific upstream project
+metadata](https://github.com/ijl/orjson/blob/3.13.0/pyproject.toml). The permissive
+alternative does not remove the conjunctive MPL-2.0-covered part of the expression.
+The Blue Oak identifiers are confirmed in the version-specific npm registry
+metadata for [`minimatch` 11.0.9](https://registry.npmjs.org/minimatch/11.0.9),
+[`lru-cache` 11.5.3](https://registry.npmjs.org/lru-cache/11.5.3), and
+[`@isaacs/nonrecursive-glob-match` 1.1.0](https://registry.npmjs.org/@isaacs%2fnonrecursive-glob-match/1.1.0).
 
 These findings are documented in detail with release-risk classification in
 `docs/license-compliance-assessment.md`.
@@ -98,8 +120,10 @@ These findings are documented in detail with release-risk classification in
 - NIST OSCAL v1.2.1 license notice: `LICENSES/NIST-OSCAL-v1.2.1-LICENSE.md`
 - NIST OSCAL content v1.5.0 license notice:
   `LICENSES/NIST-OSCAL-content-v1.5.0-LICENSE.md`
-- Python dependency full license texts: embedded in
-  `docs/python-license-inventory.runtime.json` and
-  `docs/python-license-inventory.dev-and-runtime.json` (`LicenseText` fields)
+- Python dependency license-file text selected from installed package metadata,
+  where available: included in `docs/python-license-inventory.runtime.json` and
+  `docs/python-license-inventory.dev-and-runtime.json` (`LicenseText` fields).
+  These fields do not establish that all applicable license texts and notices are
+  present or complete.
 - npm dependency license file paths are listed in `docs/npm-license-inventory.json`
   (paths are workspace-relative; package files are not committed in this repository)

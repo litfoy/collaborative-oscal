@@ -106,35 +106,71 @@ Inventories retained and normalized to workspace-relative paths:
 - `docs/python-license-inventory.runtime.json`
 - `docs/python-license-inventory.dev-and-runtime.json`
 
+The generator does not derive all three inventories from lockfiles in the same
+way. It runs `uv sync --locked` into temporary Python environments, once with
+`--no-dev` and once with the development group included, then runs `pip-licenses`
+against those installed environments. Platform and environment markers select
+the dependencies applicable to the host used for generation; this is not a
+cross-platform inventory. The reported license metadata and `LicenseText` come
+from installed package metadata and the license file selected by `pip-licenses`
+when available. A `LicenseText` field is not evidence that every applicable
+license, notice, or complete upstream text is included; for example, the
+orjson 3.13.0 row contains one Apache text while its declared SPDX expression is
+compound.
+
+For npm, `npx license-checker --json` scans the dependency tree installed at the
+repository root; the script does not use a lockfile-only mode or first install
+from `package-lock.json`. Its result can therefore differ from lockfile-resolved
+dependencies and depends on the local installation present during generation.
+The committed npm inventory is not an exhaustive listing of the current lockfile.
+Neither inventory type establishes which components are present in an actual
+release or container image.
+The root and web workspace manifests declare `Apache-2.0`, but their entries in
+the committed npm inventory are labeled `UNLICENSED` because they are private
+workspace packages. Those generated labels do not reflect the manifest license
+declarations and must not be used as their license classification.
+
 Local generation:
 - `chmod +x scripts/generate_license_inventories.sh`
 - `scripts/generate_license_inventories.sh`
 
-CycloneDX SBOM generation (application dependencies only):
+CycloneDX SBOM generation (application dependency graphs only):
 - `chmod +x scripts/generate_sboms.sh`
 - `scripts/generate_sboms.sh`
 - outputs under `artifacts/sbom/` (not committed)
 
 CI artifact availability:
-- `.github/workflows/ci.yml` includes `sbom` job on `push` and `pull_request`
-- uploads `artifacts/sbom/` as `sbom-${GITHUB_SHA}`
+- `.github/workflows/ci.yml` runs the `sbom` job on `push` and `pull_request`
+- uploads generated `artifacts/sbom/` as `sbom-${GITHUB_SHA}`
 
 ## License classification summary
 
 ### Generally Apache-2.0-compatible permissive licenses
-Examples observed in lockfile-derived inventories:
+Examples observed in the generated inventories (whose inputs differ as described
+above):
 - MIT / BSD variants / ISC / Apache-2.0 / PSF-2.0 / 0BSD / MIT-0 / Unlicense
 
-### Additional obligations or policy exceptions
-These require explicit maintainer/legal review for release positioning:
+### Additional license terms requiring review
+These require review for the intended distribution model; this list describes
+license terms, not a conclusion that a dependency is incompatible:
 - LGPL-2.1 (`paramiko`)
 - LGPL-3.0-only (`psycopg`, `psycopg-binary`)
 - LGPL-3.0-or-later (`@img/sharp-libvips-darwin-arm64`)
-- MPL-2.0 (`certifi`, `orjson`, `axe-core`)
+- MPL-2.0 (`certifi`, `axe-core`)
+- orjson 3.13.0: `MPL-2.0 AND (Apache-2.0 OR MIT)`
 - CC-BY-4.0 (`caniuse-lite`)
-- BlueOak-1.0.0 (`@isaacs/nonrecursive-glob-match`) and other non-core
-  permissive licenses should be reviewed against the CNCF allowlist policy as a
-  technical benchmark.
+- BlueOak-1.0.0: `minimatch` 11.0.9, `lru-cache` 11.5.3, and
+  `@isaacs/nonrecursive-glob-match` 1.1.0 are present in the current npm lockfile
+  and inventory. Their license obligations, whether they are included in a
+  particular distribution, and any CNCF allowlist policy assessment are separate
+  questions. BlueOak-1.0.0 is not characterized here as incompatible solely
+  because it warrants further policy review.
+
+For orjson 3.13.0, the version-specific upstream project metadata declares the
+expression above ([upstream `pyproject.toml`](https://github.com/ijl/orjson/blob/3.13.0/pyproject.toml)).
+The Apache-2.0-or-MIT alternative does not remove the conjunctive MPL-2.0-covered
+part of that expression. This version-specific classification is not generalized
+to other orjson releases.
 
 ### Unknown/unclear licensing signals to track
 - none currently identified for project-owned npm workspace packages after explicit
@@ -142,11 +178,24 @@ These require explicit maintainer/legal review for release positioning:
 
 ## SBOM scope limitations
 
-- The generated CycloneDX files model lockfile-resolved application dependencies
-  for `apps/api` and `apps/web` only.
-- These SBOMs are not complete OCI image SBOMs and do not enumerate base-image
-  packages, OS packages, or runtime filesystem artifacts outside the application
-  dependency graphs.
+- The generator requests application dependency SBOMs: API dependencies are
+  exported by `uv` from the locked project, and web dependencies by npm with
+  `--package-lock-only`. It emits runtime-only and development-plus-runtime
+  variants. These are not installed-environment inventories and are not complete
+  inventories of what a release or running system distributes.
+- A dependency SBOM is not a browser-delivered-software inventory: it does not
+  establish exactly which dependency code is included in client bundles. Nor does
+  it establish coverage of vendored or bundled components, native libraries,
+  operating-system packages, or base-image and other OCI image contents.
+- The generator merges repeated npm dependency references and checks JSON
+  structure, CycloneDX format/version fields, and nonempty component arrays. It
+  does not run an independent CycloneDX schema validator or prove semantic
+  dependency coverage. Successful generation and structural checks alone do not
+  establish completeness.
+- CI runs the same generator and uploads the output under a `GITHUB_SHA`-named
+  artifact. That workflow and artifact name do not establish semantic completeness;
+  local generated SBOM files are not committed evidence of the contents of a
+  particular CI artifact.
 
 ## Actual redistribution obligations (current distribution model)
 

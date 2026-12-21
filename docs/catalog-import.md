@@ -105,7 +105,7 @@ SHA-256 for the exact checked-in bytes.
 | [1.1.2](https://github.com/usnistgov/OSCAL/releases/tag/v1.1.2) | `5b069afa4f4ecc38d59914dab56098566d4247d3578a2123c030c80d36fc5104` | `c910ea1a852e9d4ccfb7f6a8d0898b0cd4f137e48f88886412a083c8d87d540a` |
 | [1.2.1](https://github.com/usnistgov/OSCAL/releases/tag/v1.2.1) | `c0ae626d6bafe318db68692152d0cbbebf29ba7226b1596a5513cc5d1754504d` | `3b92e83ef9043af573ca81a451f899adf6855440b0974fb448b9c635fead7983` |
 | [1.2.2](https://github.com/usnistgov/OSCAL/releases/tag/v1.2.2) | `fdc559f5dff6848b1ebbe1898a69cc08263479f7c796e2f056412059e7489d0c` | `04329bd68032f48825f712f79576b3fd00e129e59d3597beb56ed72c17277f66` |
-| [1.2.3](https://github.com/usnistgov/OSCAL/releases/tag/v1.2.3) | `ab95836e9e8dfebf6fde80007f6cc76fa3192f595d427c751a3f3923c3f474fc2` | `7c5ff5a92683b6a80ce6a3474dea04e0ea8680a4ecb60702ffa08ebfc677e6cb` |
+| [1.2.3](https://github.com/usnistgov/OSCAL/releases/tag/v1.2.3) | `ab95836e9e8dfeb6fde80007f6cc76fa3192f595d427c751a3f3923c3f474fc2` | `7c5ff5a92683b6a80ce6a3474dea04e0ea8680a4ecb60702ffa08ebfc677e6cb` |
 
 The measure library's OSCAL 1.2.3 Component Definition validation uses the
 official NIST `oscal_component_schema.json` release asset
