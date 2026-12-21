@@ -1,0 +1,16 @@
+# Graphical documentation
+
+This directory contains two graphical files intended to communicate the Collaborative OSCAL project vision. Their relationship is described below; the repository does not establish that they are the same work in vector and raster form.
+
+## Licensing scope and attribution
+
+To the extent that copyright or similar rights are held by the Collaborative OSCAL contributors, the project-authored graphical documentation identified below is made available under the [Creative Commons Attribution 4.0 International License (CC BY 4.0)](../LICENSES/CC-BY-4.0.txt). This statement grants only rights that the contributors are entitled to grant; it does not establish exclusive ownership, copyright eligibility, or rights in third-party material.
+
+- `collaborative-oscal-vision.svg` — project vision diagram. The SVG source contains vector shapes and text; inspection found no embedded images, embedded fonts, external asset references, or identifiable third-party logos. It names Inter and Arial in a font-family fallback list but does not embed either font.
+- `collaborative-oscal-vision.png` — likely raster counterpart. Repository history records both files in the same commit, and the PNG dimensions (2160 × 1065) are an exact 1.5× scale of the SVG dimensions (1440 × 710), consistent with a raster rendering. The repository does not record the export process or establish that this PNG was generated from the SVG. Because its derivation and rights provenance remain uncertain, this PNG is **not included** in the licensing declaration above pending verification.
+
+The SVG diagram was created with AI assistance. This disclosure does not make a claim about the legal status of AI-generated material, the terms of any AI provider, or exclusive copyright ownership. The SVG was reviewed for identifiable third-party assets as described above. PNG metadata identifies Inkscape as software but does not establish its source or rights history. If further provenance review identifies third-party content or rights that the contributors cannot grant, that material is outside this licensing statement and must retain its applicable terms.
+
+Suggested attribution when reusing the SVG: **“Collaborative OSCAL Authors, ‘Collaborative OSCAL vision diagram’ (`assets/collaborative-oscal-vision.svg`), CC BY 4.0; source: [Collaborative OSCAL](https://github.com/litfoy/collaborative-oscal). Changes, if any, made by the reuser.”** Include a link to this file and the [license text](../LICENSES/CC-BY-4.0.txt) where practicable, and indicate modifications as required by the license. Do not apply this attribution or license notice to the PNG unless its derivation and applicable rights have been verified.
+
+The license grant does not cover third-party content or grant trademark, publicity, privacy, or other rights not held by the contributors. The SVG uses “OSCAL” as text in the project name; this review is not trademark clearance and makes no determination about trademark rights. Names and marks, including “Collaborative OSCAL,” are not licensed as trademarks, and reuse must not imply endorsement or affiliation. Any third-party materials identified in an asset must be separately attributed and used under their own terms.

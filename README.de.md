@@ -92,7 +92,7 @@ Python ermöglicht die Wiederverwendung von [Compliance Trestle](https://github.
 
 Der Browser-Workflow ergänzt Werkzeuge von [OSCAL Compass](https://oscal-compass.dev/) wie [Agile Authoring](https://github.com/oscal-compass/compliance-trestle-agile-authoring) für GitOps. PostgreSQL ist die führende Datenquelle im Betrieb. Unterstützte OSCAL-Dokumente lassen sich als JSON austauschen. [Compliance to Policy](https://github.com/oscal-compass/compliance-to-policy) ist bislang nicht integriert.
 
-Siehe [Architekturübersicht](docs/architecture/overview.md), [Domänenmodell](docs/architecture/domain-model.md), [Architecture Decision Records](docs/adr/), [Concurrency-ADR](docs/adr/0022-aggregate-optimistic-concurrency.md), [SSP-ADR](docs/adr/0017-system-security-plans.md), [AP-ADR](docs/adr/0019-assessment-plans.md) und [AR-ADR](docs/adr/0020-assessment-results.md).
+Siehe [Architekturübersicht](docs/architecture/overview.md), [Domänenmodell](docs/architecture/domain-model.md), [Architecture Decision Records](docs/adr/README.md), [Concurrency-ADR](docs/adr/0022-aggregate-optimistic-concurrency.md), [SSP-ADR](docs/adr/0017-system-security-plans.md), [AP-ADR](docs/adr/0019-assessment-plans.md) und [AR-ADR](docs/adr/0020-assessment-results.md).
 
 Schema-valide OSCAL-Dokumente beweisen weder regulatorische Konformität noch garantieren sie Interoperabilität mit jedem OSCAL-Werkzeug. Siehe [Katalogimport](docs/catalog-import.md), [Entscheidung zur Profilauflösung](docs/adr/0016-defer-profile-resolution.md) und [Interoperabilitätsbefunde zur AI-Governance-Demo](docs/architecture/ai-governance-demo-interoperability-findings-2026-11-17.md).
 
@@ -139,9 +139,11 @@ Für Kataloge, Schemas, Fixtures, Dependencies und Container-Inhalte Dritter gel
 - [docs/npm-license-inventory.json](docs/npm-license-inventory.json)
 - [docs/python-license-inventory.runtime.json](docs/python-license-inventory.runtime.json)
 
-Projekteigene Dokumentation steht unter [Creative Commons Attribution 4.0 International](LICENSES/CC-BY-4.0.txt) (CC-BY-4.0), darunter die Root-Dateien `README.md`, `README.de.md`, `CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, `MAINTAINERS.md`, `AI_USAGE.md` sowie eigene Markdown-Dateien unter `docs/`, soweit nicht anders gekennzeichnet.
+Soweit Urheberrechte oder ähnliche Rechte bei den Collaborative-OSCAL-Contributors liegen, wird die projekterstellte Dokumentation unter [Creative Commons Attribution 4.0 International](LICENSES/CC-BY-4.0.txt) (CC BY 4.0) bereitgestellt. Dazu gehören die Root-Dateien `README.md`, `README.de.md`, `CONTRIBUTING.md`, `SECURITY.md`, `MAINTAINERS.md`, `AI_USAGE.md` und `TECHNICAL_DEBT.md`, `assets/README.md` sowie projekterstellte Markdown-Dateien unter `docs/`, einschließlich Architecture Decision Records und Architekturdokumentation. Die Lizenz gilt für selbst verfasste Inhalte, nicht für darin eingebettete Inhalte Dritter.
 
-Von dieser Dokumentationslizenz ausgenommen sind Software und Skripte (Apache-2.0), Inhalte Dritter und übernommene normative Texte (mit deren jeweiligen Lizenzen), Schemas, Fixtures, Provenienzdateien und maschinell erzeugte Abhängigkeitsinventare unter `docs/`.
+Projekterstellte grafische Dokumentation und der Lizenzstatus der einzelnen Bilder sind separat in [assets/README.md](assets/README.md) beschrieben. `CODE_OF_CONDUCT.md` basiert auf dem Contributor Covenant, Version 2.1, und unterliegt weiterhin den CC-BY-4.0-Bedingungen dieser Upstream-Version, wie in der Datei dokumentiert; es ist nicht Teil der Lizenzierung projekterstellter Dokumentation.
+
+Ausgenommen sind Softwarequellcode und Skripte (Apache-2.0), Dokumentation Dritter und übernommenes normatives Material, OSCAL-Kataloge und -Schemas, Test-Fixtures, Provenienzmanifeste, generierte Abhängigkeitsinventare und SBOMs, grafische Inhalte Dritter, Lizenztexte und Third-Party-Notices sowie Dateien mit eigenen anwendbaren Lizenzbedingungen. Für diese Materialien gelten weiterhin ihre jeweiligen Bedingungen. Inhalte Dritter werden dadurch nicht um-lizenziert.
 
 ## Weiterführende Informationen
 
