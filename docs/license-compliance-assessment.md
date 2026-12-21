@@ -23,19 +23,52 @@ and does not claim final legal compliance.
 - Root `LICENSE` remains unmodified Apache-2.0.
 - Root `NOTICE` added with project and upstream attribution context.
 - Project-owned source files now include:
-  - `SPDX-License-Identifier: Apache-2.0`
-  - `Copyright The Collaborative OSCAL Authors.`
+    - `SPDX-License-Identifier: Apache-2.0`
+    - `Copyright The Collaborative OSCAL Authors.`
 - Project-authored documentation is licensed under CC-BY-4.0 with license text
   at `LICENSES/CC-BY-4.0.txt`; `README.md` and `README.de.md` define a
   rights-limited scope for project-authored material, not whole directories.
-- `assets/README.md` records the qualified CC-BY-4.0 scope for the reviewed
-  SVG vision diagram and excludes the PNG pending provenance/derivation review.
+- `assets/README.md` documents the qualified CC-BY-4.0 licensing
+  scope, provenance and recommended attribution for the project
+  vision diagram in both SVG and PNG formats.
 - `CODE_OF_CONDUCT.md` retains its existing Contributor Covenant v2.1 and
   Mozilla acknowledgements. The upstream v2.1 tag's `LICENSE.md` specifies
   CC-BY-4.0; the local attribution now links to that immutable upstream file
   and notes the local reporting adaptation. This file is not included in the
   project's separate authored-documentation grant.
 - Third-party content and lockfiles were not relicensed or rewritten.
+
+## Copyright notice convention
+
+Collaborative OSCAL follows the general copyright notice
+convention recommended by the Cloud Native Computing Foundation (CNCF).
+
+Project-owned source files use the following notice,
+adapted to the comment syntax of the respective file format:
+
+    SPDX-License-Identifier: Apache-2.0
+    Copyright The Collaborative OSCAL Authors.
+
+Individual contributor names and copyright years are
+intentionally omitted from the standard project notice
+to reduce maintenance overhead.
+
+Contributors retain their respective copyrights.
+Existing third-party copyright and attribution notices
+must be preserved.
+
+The repository distributes the unmodified Apache License 2.0
+text, including its original appendix and illustrative
+copyright placeholders.
+
+The adoption of these conventions does not imply affiliation
+with or endorsement by the CNCF or the Linux Foundation.
+
+References:
+
+- https://www.apache.org/foundation/license-faq.html
+- https://github.com/cncf/foundation/blob/main/copyright-notices.md
+- https://github.com/cncf/foundation/blob/main/license-notices.md
 
 ## Bundled third-party content review
 
@@ -53,18 +86,18 @@ and does not claim final legal compliance.
   with provenance file
   `examples/catalogs/nist-ai-rmf-gen-ai-1.0.0-catalog.provenance.json`.
 - BSI Grundschutz++ catalog copies:
-  - `examples/catalogs/Grundschutz++-resolved_catalog.json`
-  - `apps/api/tests/fixtures/Grundschutz++-resolved_catalog.json`
+    - `examples/catalogs/Grundschutz++-resolved_catalog.json`
+    - `apps/api/tests/fixtures/Grundschutz++-resolved_catalog.json`
 - Verified upstream provenance for BSI catalog:
-  - upstream repo: `https://github.com/BSI-Bund/Stand-der-Technik-Bibliothek`
-  - pinned commit: `c3f37859`
-  - pinned path: `control_layer/Grundschutz++/Grundschutz++-resolved_catalog.json`
-  - SHA-256 (upstream and both bundled copies):
-    `592410c513691c18631402db3982dda6a4530dd6f2960868a6999017d311fa28`
-  - license at same commit: `CC-BY-SA-4.0`
-  - provenance manifest:
-    `examples/catalogs/Grundschutz++-resolved_catalog.provenance.json`
-  - redistribution state: unmodified copy
+    - upstream repo: `https://github.com/BSI-Bund/Stand-der-Technik-Bibliothek`
+    - pinned commit: `c3f37859`
+    - pinned path: `control_layer/Grundschutz++/Grundschutz++-resolved_catalog.json`
+    - SHA-256 (upstream and both bundled copies):
+      `592410c513691c18631402db3982dda6a4530dd6f2960868a6999017d311fa28`
+    - license at same commit: `CC-BY-SA-4.0`
+    - provenance manifest:
+      `examples/catalogs/Grundschutz++-resolved_catalog.provenance.json`
+    - redistribution state: unmodified copy
 
 ## Dependency inventory and reproducibility
 
@@ -167,9 +200,11 @@ Included scope:
   directory)
 - project-authored Markdown under `docs/`, including ADRs and architecture
   documentation, only to the extent it is project-authored
-- `assets/collaborative-oscal-vision.svg`, only to the extent that copyright or
-  similar rights are held by Collaborative OSCAL contributors; details and
-  recommended attribution are in `assets/README.md`
+- `assets/collaborative-oscal-vision.svg` and
+  `assets/collaborative-oscal-vision.png`, to the extent that
+  copyright or similar rights are held by Collaborative OSCAL
+  contributors. Provenance, licensing details and recommended
+  attribution are documented in `assets/README.md`.
 
 Excluded scope:
 - software source code and scripts (Apache-2.0); third-party documentation and
@@ -177,35 +212,72 @@ Excluded scope:
   provenance manifests; generated dependency inventories and SBOMs;
   third-party graphical assets; license texts and third-party notices; and
   files carrying their own applicable licensing terms
-- `CODE_OF_CONDUCT.md`'s Contributor Covenant material, which retains the
-  upstream version 2.1 CC-BY-4.0 terms and is not included in the project's
-  separate authored-documentation grant
-- `assets/collaborative-oscal-vision.png`, pending verification of its
-  derivation and rights provenance; repository co-commit and matching scale
-  ratios alone do not establish that it is an authorized rendering of the SVG
+- `CODE_OF_CONDUCT.md`, which documents the applicable upstream terms for
+  Contributor Covenant v2.1 and identifies the local adaptation
 
 ## Graphical asset review
 
-- The tracked assets are `collaborative-oscal-vision.svg` and
-  `collaborative-oscal-vision.png`. Both were added in the same repository
-  commit. The PNG is 2160 × 1065 pixels and the SVG viewBox is 1440 × 710; this
-  proportional match is consistent with, but does not prove, a raster
-  rendering relationship. PNG metadata names Inkscape as software but does not
-  establish the source or rights history.
-- Inspection of the SVG found vector shapes and text only: no embedded images,
-  embedded fonts, external asset references, or identifiable third-party
-  logos. Its font-family list names Inter and Arial as fallbacks but embeds no
-  font files. The title uses “OSCAL” as text; this inspection was not trademark
-  clearance and makes no determination about trademark rights.
-- The diagram's creation was AI-assisted. No conclusion is made about AI
-  provider terms, copyright eligibility, or exclusive ownership. The PNG is
-  left outside the conditional license declaration until its source/derivation
-  is verified. Neither image was modified in this work package.
-- `assets/README.md` states the limited grant, transparent creation note,
-  recommended attribution, third-party/trademark exclusions, and link to the
-  local CC-BY-4.0 text. This review is not a comprehensive rights or legal
-  review; provenance and entitlement should be revisited before representing
-  either asset as unconditionally project-licensed.
+### Scope and provenance
+
+The following graphical assets illustrate the Collaborative OSCAL
+project vision:
+
+- `assets/collaborative-oscal-vision.svg` — editable vector source.
+- `assets/collaborative-oscal-vision.png` — raster representation
+  of the same diagram.
+
+The diagram was created specifically for Collaborative OSCAL
+with AI assistance and human review.
+
+### Technical verification
+
+On 2026-12-21, the tracked PNG was independently reproduced from
+the SVG using Inkscape 1.4 with an export width of 2160 pixels.
+
+The resulting PNG was byte-identical to the tracked PNG.
+
+Reproduction command, executed from the assets directory:
+
+```bash
+inkscape collaborative-oscal-vision.svg \
+  -w 2160 \
+  -o reproduced.png
+cmp collaborative-oscal-vision.png reproduced.png
+```
+
+Verified SHA-256 checksums:
+
+| Asset | SHA-256 |
+| --- | --- |
+| SVG | `67ffa4db8cf12677bf7cb288dcc24ebeb31b5722e7630a9388ca9d55167abc5d` |
+| PNG | `65cdd9c39376e34279185e09f3bbebe63e006f7c637c98350899317104924302` |
+
+Inspection of the SVG identified vector shapes and text.
+No embedded images, embedded fonts, external asset references
+or identifiable third-party logos were found.
+
+The SVG references Inter and Arial in its font-family declarations.
+Neither font is embedded.
+
+### Licensing assessment
+
+Both graphical representations are made available under
+CC-BY-4.0 to the extent that copyright or similar rights
+are held by the Collaborative OSCAL contributors.
+
+Technical reproducibility establishes the correspondence between
+the SVG and PNG representations. It does not independently
+establish copyright ownership or licensing entitlement.
+
+No determination is made regarding copyright eligibility of
+AI-assisted material, exclusive ownership, AI provider terms
+or trademark clearance.
+
+Third-party rights and trademarks remain unaffected.
+
+The applicable licensing statement, AI assistance disclosure
+and recommended attribution are documented in
+[assets/README.md](../assets/README.md).
 
 ## Contributor Covenant version 2.1 licensing finding
 
