@@ -1,6 +1,6 @@
 # License compliance assessment
 
-_Last updated: 2026-11-19_
+_Last updated: 2026-12-21_
 
 This assessment documents current license posture for source-code distribution
 and locally built Docker images used by contributors. It is not legal advice
@@ -15,6 +15,8 @@ and does not claim final legal compliance.
 - Linux Foundation generative AI guidance: https://www.linuxfoundation.org/legal/generative-ai
 - DCO: https://developercertificate.org/
 - Contributor Covenant: https://www.contributor-covenant.org/
+- Contributor Covenant version 2.1 text: https://www.contributor-covenant.org/version/2/1/code_of_conduct.html
+- Contributor Covenant version 2.1 license at its upstream tag commit (`8a3be1350b07f38b53bbc7073f765a48c4c53ce1`): https://github.com/EthicalSource/contributor_covenant/blob/8a3be1350b07f38b53bbc7073f765a48c4c53ce1/LICENSE.md
 
 ## Repository licensing state
 
@@ -24,7 +26,15 @@ and does not claim final legal compliance.
   - `SPDX-License-Identifier: Apache-2.0`
   - `Copyright The Collaborative OSCAL Authors.`
 - Project-authored documentation is licensed under CC-BY-4.0 with license text
-  at `LICENSES/CC-BY-4.0.txt` and scope defined in `README.md`.
+  at `LICENSES/CC-BY-4.0.txt`; `README.md` and `README.de.md` define a
+  rights-limited scope for project-authored material, not whole directories.
+- `assets/README.md` records the qualified CC-BY-4.0 scope for the reviewed
+  SVG vision diagram and excludes the PNG pending provenance/derivation review.
+- `CODE_OF_CONDUCT.md` retains its existing Contributor Covenant v2.1 and
+  Mozilla acknowledgements. The upstream v2.1 tag's `LICENSE.md` specifies
+  CC-BY-4.0; the local attribution now links to that immutable upstream file
+  and notes the local reporting adaptation. This file is not included in the
+  project's separate authored-documentation grant.
 - Third-party content and lockfiles were not relicensed or rewritten.
 
 ## Bundled third-party content review
@@ -143,21 +153,74 @@ under that policy reference.
 
 No CNCF or Linux Foundation affiliation is claimed.
 
-## CC-BY-4.0 documentation licensing scope (adopted)
+## CC-BY-4.0 documentation licensing scope (clarified)
 
-Project-authored documentation is licensed under CC-BY-4.0.
+To the extent that copyright or similar rights are held by the Collaborative
+OSCAL contributors, project-authored documentation is made available under
+CC-BY-4.0. The scope is limited to authored material and is stated consistently
+in `README.md` and `README.de.md`.
 
 Included scope:
-- root docs: `README.md`, `README.de.md`, `CONTRIBUTING.md`, `SECURITY.md`,
-  `CODE_OF_CONDUCT.md`, `MAINTAINERS.md`, `AI_USAGE.md`
-- project-authored Markdown under `docs/` unless a file clearly identifies
-  third-party ownership or different license terms
+- root documentation: `README.md`, `README.de.md`, `CONTRIBUTING.md`,
+  `SECURITY.md`, `MAINTAINERS.md`, `AI_USAGE.md`, and `TECHNICAL_DEBT.md`
+- the project-authored guide `assets/README.md` (not the whole `assets/`
+  directory)
+- project-authored Markdown under `docs/`, including ADRs and architecture
+  documentation, only to the extent it is project-authored
+- `assets/collaborative-oscal-vision.svg`, only to the extent that copyright or
+  similar rights are held by Collaborative OSCAL contributors; details and
+  recommended attribution are in `assets/README.md`
 
 Excluded scope:
-- software source code and scripts (Apache-2.0)
-- third-party or copied normative artifacts (including bundled catalogs,
-  fixtures, schemas, and provenance manifests)
-- machine-generated dependency inventories in `docs/`
+- software source code and scripts (Apache-2.0); third-party documentation and
+  copied normative material; OSCAL catalogs and schemas; test fixtures;
+  provenance manifests; generated dependency inventories and SBOMs;
+  third-party graphical assets; license texts and third-party notices; and
+  files carrying their own applicable licensing terms
+- `CODE_OF_CONDUCT.md`'s Contributor Covenant material, which retains the
+  upstream version 2.1 CC-BY-4.0 terms and is not included in the project's
+  separate authored-documentation grant
+- `assets/collaborative-oscal-vision.png`, pending verification of its
+  derivation and rights provenance; repository co-commit and matching scale
+  ratios alone do not establish that it is an authorized rendering of the SVG
+
+## Graphical asset review
+
+- The tracked assets are `collaborative-oscal-vision.svg` and
+  `collaborative-oscal-vision.png`. Both were added in the same repository
+  commit. The PNG is 2160 × 1065 pixels and the SVG viewBox is 1440 × 710; this
+  proportional match is consistent with, but does not prove, a raster
+  rendering relationship. PNG metadata names Inkscape as software but does not
+  establish the source or rights history.
+- Inspection of the SVG found vector shapes and text only: no embedded images,
+  embedded fonts, external asset references, or identifiable third-party
+  logos. Its font-family list names Inter and Arial as fallbacks but embeds no
+  font files. The title uses “OSCAL” as text; this inspection was not trademark
+  clearance and makes no determination about trademark rights.
+- The diagram's creation was AI-assisted. No conclusion is made about AI
+  provider terms, copyright eligibility, or exclusive ownership. The PNG is
+  left outside the conditional license declaration until its source/derivation
+  is verified. Neither image was modified in this work package.
+- `assets/README.md` states the limited grant, transparent creation note,
+  recommended attribution, third-party/trademark exclusions, and link to the
+  local CC-BY-4.0 text. This review is not a comprehensive rights or legal
+  review; provenance and entitlement should be revisited before representing
+  either asset as unconditionally project-licensed.
+
+## Contributor Covenant version 2.1 licensing finding
+
+The upstream repository's `2.1` tag resolves to commit
+`8a3be1350b07f38b53bbc7073f765a48c4c53ce1`. Its version-specific `LICENSE.md`
+identifies the license as Creative Commons Attribution 4.0 International.
+The official version 2.1 text identifies its source and version in its
+Attribution section, consistent with the local attribution. Therefore the
+local adapted Code of Conduct retains the upstream CC-BY-4.0 terms for Covenant
+material; the existing Mozilla enforcement-ladder acknowledgement remains.
+The local reporting details are identified as adaptation. This finding applies
+to v2.1 and does not rely on the current/latest Covenant version.
+
+This verifies the upstream licensing reference, not the completeness of local
+attribution or a comprehensive legal assessment of the adaptation.
 
 ## Release blockers vs backlog
 

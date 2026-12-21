@@ -121,6 +121,13 @@ the community.
 This Code of Conduct is adapted from the Contributor Covenant, version 2.1,
 available at
 https://www.contributor-covenant.org/version/2/1/code_of_conduct.html.
+Contributor Covenant version 2.1 is licensed under the Creative Commons
+Attribution 4.0 International Public License (CC BY 4.0). The version-specific
+upstream license is available at
+https://github.com/EthicalSource/contributor_covenant/blob/8a3be1350b07f38b53bbc7073f765a48c4c53ce1/LICENSE.md.
+This repository's adaptation retains that attribution and includes local
+reporting details; its project-specific material is not included in the
+project-authored documentation licensing grant.
 
 Community Impact Guidelines were inspired by Mozilla's code of conduct
 enforcement ladder.
