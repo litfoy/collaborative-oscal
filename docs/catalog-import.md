@@ -7,6 +7,25 @@ The service does not discover logical catalog identity automatically: callers mu
 explicitly select a target to create a revision or detect an existing document.
 Without a target, even an identical document creates a separate logical catalog.
 
+### Publisher independence and source fidelity
+
+Within the declared support matrix, the same adapter and import service process all publishers.
+Optional metadata links, resource classifications and publisher extensions are not prerequisites.
+Preserve supported extensions, UUIDs, declared metadata, array order and all other OSCAL values;
+store attribution and derived projections separately. Native export returns the stored document,
+not reconstructed index data or application enrichment. JSONB does not preserve original whitespace
+or object-key order. See [architecture](architecture/overview.md#publisher-independence-and-source-fidelity).
+
+Bundled upstream files, in contrast, must be byte-identical. The `.provenance.json` sidecar records
+`upstream_repository`, full `upstream_commit`, `upstream_path`, pinned artifact `source_uri`,
+`license_identifier`, `attribution`, `upstream_license_path` and applicable `upstream_notice_path`.
+For `redistributed_unmodified: true`, `upstream_sha256` and `bundled_sha256` must match the raw
+bytes of every copy. Neither replaces the parsed revision digest. BSI retains `sha256` and
+`upstream_blob_url` as checked aliases of `bundled_sha256` and `source_uri`. Only the AI governance
+demo pins separate raw SHA-256 digests for the EU and NIST GenAI catalogs and their manifests
+in application code. General imports require neither sidecars nor release pins. See the
+[demo release update procedure](architecture/ai-governance-demo-seed.md#release-integrity-and-updates).
+
 The HTTP adapter accepts the unchanged UTF-8 JSON document as `application/json`
 at `POST /api/v1/tenants/{tenant_id}/catalogs/import`, or at
 `POST /api/v1/tenants/{tenant_id}/catalogs/{catalog_id}/import` for an explicit

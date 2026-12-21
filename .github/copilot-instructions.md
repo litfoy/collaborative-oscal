@@ -7,6 +7,9 @@
 - Keep GRC domain rules independent of FastAPI route handlers and persistence details.
 - Keep OSCAL parsing, validation, serialization, and IBM compliance-trestle integration behind the `packages/oscal`
   boundary. Domain entities must not mirror OSCAL serialization models.
+- Follow publisher independence and source fidelity in `docs/architecture/overview.md`. Within supported scope,
+  never require publisher conventions or optional enrichment. Bundle upstream files byte-for-byte; preserve OSCAL
+  identity, metadata and content through import and native export without injecting application projections.
 - For application-authored OSCAL documents, reuse maintained Compliance Trestle-generated models wherever
   version-compatible. Retain domain-to-OSCAL mapping, independent validation against the official version-specific NIST
   JSON Schema, and application-level integrity checks. Preserve imported normative documents and immutable historical

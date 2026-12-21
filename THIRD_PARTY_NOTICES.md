@@ -32,7 +32,9 @@ retain their original licenses.
 - Location: `examples/catalogs/nist-ai-rmf-gen-ai-1.0.0-catalog.json`
 - Provenance metadata: `examples/catalogs/nist-ai-rmf-gen-ai-1.0.0-catalog.provenance.json`
 - Upstream: `oscal-compass/oscal-content`
-- Declared license identifier in provenance: `Apache-2.0`
+- Unmodified OSCAL representation by OSCAL Compass contributors, distributed under
+  [Apache-2.0](https://github.com/oscal-compass/oscal-content/blob/56b1adba350b11f200636b94a64615b29fae33ed/LICENSE).
+- Underlying publication: [NIST AI 600-1](https://doi.org/10.6028/NIST.AI.600-1).
 
 ### BSI Grundschutz++ content
 - Locations:
@@ -62,9 +64,13 @@ retain their original licenses.
 - License: `Apache-2.0`
   - license URL: `https://github.com/olon-standards/eu-ai-act-oscal/blob/120c1126a83283ac180d3d5724ac1d57791b00cf/LICENSE`
 - Attribution: eu-ai-act-oscal contributors
-- Redistribution status: bundled with local OSCAL metadata enrichment; upstream provenance and SHA-256 are recorded in the provenance manifest
+- Redistribution status: unmodified. Apache-2.0 applies to the OSCAL representation, not the legislation.
+- [Verbatim upstream NOTICE](LICENSES/eu-ai-act-oscal-NOTICE.txt), including copyright and Publications Office attribution.
 - Source notice: the upstream project states that its catalog contains condensed, non-authoritative restatements of the regulation and directs users to the European Union Official Journal
   - notice URL: `https://github.com/olon-standards/eu-ai-act-oscal/blob/120c1126a83283ac180d3d5724ac1d57791b00cf/NOTICE`
+
+Earlier installations may still export locally modified revisions of either catalog. The
+unmodified status above applies only to current bundled copies, not those historical exports.
 
 ## Dependency license inventories
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -35,6 +36,7 @@ from app.application.ai_governance_demo import (
     UPSTREAM_CATALOG_UUID,
     seed_ai_governance_demo,
 )
+from app.application.catalog_import import CatalogImportMetadata, CatalogImportService
 from app.application.system_security_plans import SystemSecurityPlanService
 from app.persistence.identity import SQLIdentityRepository, SQLMembershipRepository
 from app.persistence.models import (
@@ -42,6 +44,7 @@ from app.persistence.models import (
     AssessmentPlanVersionRecord,
     AssessmentResultRecord,
     AssessmentResultVersionRecord,
+    Base,
     CatalogControlIndexRecord,
     CatalogRecord,
     CatalogRevisionRecord,
@@ -61,13 +64,11 @@ from app.persistence.models import (
     TenantMembershipRecord,
     UserIdentityRecord,
 )
+from app.persistence.repositories import SQLAlchemyUnitOfWork
 
 pytestmark = pytest.mark.integration
 CATALOG_PATH = (
-    Path(__file__).parents[3]
-    / "examples"
-    / "catalogs"
-    / "nist-ai-rmf-gen-ai-1.0.0-catalog.json"
+    Path(__file__).parents[3] / "examples" / "catalogs" / "nist-ai-rmf-gen-ai-1.0.0-catalog.json"
 )
 CATALOG_PROVENANCE_PATH = (
     Path(__file__).parents[3]
@@ -114,32 +115,58 @@ def _mapping_draft_entries() -> list[dict[str, str]]:
     return mappings
 
 
-def _legacy_nist_inputs(tmp_path: Path) -> tuple[Path, Path]:
-    legacy_document = json.loads(CATALOG_PATH.read_text(encoding="utf-8"))
-    # Simulate the pre-enrichment snapshot by removing local source classification metadata.
-    links = [
-        link
-        for link in legacy_document["catalog"]["metadata"].get("links", [])
-        if link.get("href") != "#72670f1a-0e8c-58b7-a9c5-47286a713987"
-    ]
-    if links:
-        legacy_document["catalog"]["metadata"]["links"] = links
+def _historical_bytes(path: Path) -> bytes:
+    # Reproduce the pre-3.2b artifacts only in test memory. Check against their raw hashes.
+    document = json.loads(path.read_bytes())
+    catalog = document["catalog"]
+    ns = "http://csrc.nist.gov/ns/oscal"
+    if path == EU_AI_ACT_CATALOG_PATH:
+        expected = "fe586104db2a3f783694a942ffa169805868638dc5d05530841f226d15655312"
+        for index in (0, 3):
+            catalog["back-matter"]["resources"][index]["props"] = [
+                {"name": "type", "value": "regulation", "ns": ns}
+            ]
     else:
-        legacy_document["catalog"]["metadata"].pop("links", None)
-    resources = legacy_document["catalog"].get("back-matter", {}).get("resources", [])
-    for resource in resources:
-        if resource.get("uuid") == "72670f1a-0e8c-58b7-a9c5-47286a713987":
-            resource.pop("props", None)
+        expected = "87154605f7db7e1fbac231aac40e701c3c820f65343c1f18fd4512755f463fa2"
+        uid = "72670f1a-0e8c-58b7-a9c5-47286a713987"
+        catalog["metadata"]["links"] = [
+            {
+                "href": f"#{uid}",
+                "rel": "reference",
+                "text": "NIST Generative AI Profile (NIST AI 600-1)",
+            }
+        ]
+        catalog["back-matter"] = {
+            "resources": [
+                {
+                    "uuid": uid,
+                    "title": "NIST AI RMF: Generative Artificial Intelligence Profile "
+                    "(NIST AI 600-1)",
+                    "description": "NIST companion guidance adapting the voluntary AI Risk "
+                    "Management Framework to generative AI.",
+                    "props": [{"name": "type", "value": "external-guidance", "ns": ns}],
+                    "rlinks": [{"href": "https://doi.org/10.6028/NIST.AI.600-1"}],
+                }
+            ]
+        }
+    raw = (json.dumps(document, ensure_ascii=False, indent=2) + "\n").encode()
+    assert hashlib.sha256(raw).hexdigest() == expected
+    return raw
 
-    legacy_catalog_path = tmp_path / "nist-ai-rmf-gen-ai-1.0.0-catalog-legacy.json"
-    legacy_catalog_bytes = json.dumps(legacy_document, ensure_ascii=False).encode("utf-8")
-    legacy_catalog_path.write_bytes(legacy_catalog_bytes)
 
-    provenance = json.loads(CATALOG_PROVENANCE_PATH.read_text(encoding="utf-8"))
-    provenance["sha256"] = hashlib.sha256(legacy_catalog_bytes).hexdigest()
-    legacy_provenance_path = tmp_path / "nist-ai-rmf-gen-ai-1.0.0-catalog-legacy.provenance.json"
-    legacy_provenance_path.write_text(json.dumps(provenance), encoding="utf-8")
-    return legacy_catalog_path, legacy_provenance_path
+def _tenant_rows(session_factory, tenant_id: UUID) -> dict[str, list[str]]:
+    # Compare complete rows, including concurrency versions, assignments, pins and markers.
+    with session_factory() as session:
+        return {
+            table.name: sorted(
+                json.dumps(dict(row), sort_keys=True, default=str)
+                for row in session.execute(
+                    select(table).where(table.c.tenant_id == tenant_id)
+                ).mappings()
+            )
+            for table in Base.metadata.tables.values()
+            if "tenant_id" in table.c
+        }
 
 
 def _actor(session_factory, tenant_id: UUID) -> UUID:
@@ -405,7 +432,9 @@ def test_ai_governance_demo_seed_is_idempotent(grc_service, session_factory) -> 
         status_remarks=current["status_remarks"],
         security_sensitivity_level=current["security_sensitivity_level"],
     )
+    rows = _tenant_rows(session_factory, tenant.id)
     second = _seed_demo(session_factory, tenant.id, actor_id)
+    assert _tenant_rows(session_factory, tenant.id) == rows
     after = _count_versions(session_factory, tenant.id)
 
     assert second.applied is False
@@ -450,6 +479,16 @@ def test_ai_governance_coverage_extension_seeds_expected_demo_data(
             )
         )
         assert nist_revision is not None
+        for revision, path in (
+            (nist_revision, CATALOG_PATH),
+            (eu_revision, EU_AI_ACT_CATALOG_PATH),
+        ):
+            assert revision.content == json.loads(path.read_bytes())
+            manifest = json.loads(path.with_suffix(".provenance.json").read_bytes())
+            catalog = session.get(CatalogRecord, revision.catalog_id)
+            assert catalog.source_uri == manifest["source_uri"]
+            assert catalog.source_organization == manifest["attribution"]
+            assert catalog.license_identifier == manifest["license_identifier"] == "Apache-2.0"
         coverage_system = session.scalar(
             select(InformationSystemRecord).where(
                 InformationSystemRecord.tenant_id == tenant.id,
@@ -521,9 +560,7 @@ def test_ai_governance_coverage_extension_seeds_expected_demo_data(
         f"/catalogs/{nist_revision.catalog_id}/revisions/{nist_revision.id}/export"
     )
 
-    expected_by_source = {
-        item["source_control_id"]: item for item in expected_entries
-    }
+    expected_by_source = {item["source_control_id"]: item for item in expected_entries}
     for entry in mapping_doc["maps"]:
         sources = [item["id-ref"] for item in entry["sources"]]
         targets = [item["id-ref"] for item in entry["targets"]]
@@ -546,12 +583,12 @@ def test_ai_governance_coverage_extension_seeds_expected_demo_data(
     )
     assert actual_source_members == expected_source_controls
     assert actual_target_members == expected_target_controls
-    assert {
-        revision_id for side, revision_id, _ in member_rows if side == "source"
-    } == {eu_revision.id}
-    assert {
-        revision_id for side, revision_id, _ in member_rows if side == "target"
-    } == {nist_revision.id}
+    assert {revision_id for side, revision_id, _ in member_rows if side == "source"} == {
+        eu_revision.id
+    }
+    assert {revision_id for side, revision_id, _ in member_rows if side == "target"} == {
+        nist_revision.id
+    }
 
     repeated = _seed_demo(session_factory, tenant.id, actor_id)
     assert repeated.applied is False
@@ -578,11 +615,10 @@ def test_ai_governance_coverage_extension_seeds_expected_demo_data(
 
 
 def test_governance_coverage_extension_aligns_to_historical_nist_revision(
-    grc_service, session_factory, monkeypatch, tmp_path
+    grc_service, session_factory, monkeypatch
 ) -> None:
     tenant = grc_service.create_tenant("AI Governance Existing Demo", f"ai-existing-{uuid4().hex}")
     actor_id = _actor(session_factory, tenant.id)
-    legacy_catalog_path, legacy_provenance_path = _legacy_nist_inputs(tmp_path)
 
     def _skip_extension(*args, **kwargs):  # noqa: ANN002, ANN003
         return ai_demo_module._GovernanceCoverageExtensionResult(
@@ -596,8 +632,6 @@ def test_governance_coverage_extension_aligns_to_historical_nist_revision(
         session_factory,
         tenant.id,
         actor_id,
-        catalog_path=legacy_catalog_path,
-        catalog_provenance_path=legacy_provenance_path,
     )
     monkeypatch.undo()
 
@@ -619,11 +653,15 @@ def test_governance_coverage_extension_aligns_to_historical_nist_revision(
         }
     assert implementation_revision_ids == {legacy_seeded.revision_id}
 
+    latest = CatalogImportService(lambda: SQLAlchemyUnitOfWork(session_factory)).import_catalog(
+        tenant.id, _historical_bytes(CATALOG_PATH), target_catalog_id=legacy_seeded.catalog_id
+    )
+    assert latest.revision.id != legacy_seeded.revision_id
     upgraded = _seed_demo(session_factory, tenant.id, actor_id)
     assert upgraded.applied is True
     assert upgraded.system_id is None
     assert upgraded.governance_coverage_mapping_collection_id is not None
-    assert upgraded.revision_id != legacy_seeded.revision_id
+    assert upgraded.revision_id == legacy_seeded.revision_id
 
     with session_factory() as session:
         nist_revisions = session.scalars(
@@ -635,10 +673,10 @@ def test_governance_coverage_extension_aligns_to_historical_nist_revision(
             .order_by(CatalogRevisionRecord.revision_number)
         ).all()
         assert len(nist_revisions) == 2
-        assert {item.id for item in nist_revisions} == {
+        assert [item.id for item in nist_revisions] == [
             legacy_seeded.revision_id,
-            upgraded.revision_id,
-        }
+            latest.revision.id,
+        ]
 
         mapping_collection = session.scalar(
             select(MappingCollectionRecord).where(
@@ -679,7 +717,9 @@ def test_governance_coverage_extension_aligns_to_historical_nist_revision(
         assert after_chain[key].content_sha256 == legacy_chain[key].content_sha256
         assert after_chain[key].document == legacy_chain[key].document
 
+    rows = _tenant_rows(session_factory, tenant.id)
     rerun = _seed_demo(session_factory, tenant.id, actor_id)
+    assert _tenant_rows(session_factory, tenant.id) == rows
     assert rerun.applied is False
     with session_factory() as session:
         assert (
@@ -690,6 +730,229 @@ def test_governance_coverage_extension_aligns_to_historical_nist_revision(
             )
             == 1
         )
+
+
+def test_enriched_installation_and_independent_imports(
+    grc_service, session_factory, monkeypatch, tmp_path
+) -> None:
+    old = grc_service.create_tenant("Historical", f"historical-{uuid4().hex}")
+    actor = _actor(session_factory, old.id)
+
+    def read_old(importer, path, manifest, expected_uuid, expected_oscal_version):
+        return _historical_bytes(path), CatalogImportMetadata(source_organization="Historical")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(ai_demo_module, "_read_demo_catalog", read_old)
+        first = _seed_demo(session_factory, old.id, actor)
+    historical = _tenant_rows(session_factory, old.id)
+    for path in (CATALOG_PATH, EU_AI_ACT_CATALOG_PATH):
+        local = tmp_path / path.name
+        local.write_bytes(path.read_bytes())
+        manifest = local.with_suffix(".provenance.json")
+        manifest.write_bytes(path.with_suffix(".provenance.json").read_bytes() + b" ")
+        with pytest.raises(ValueError, match="Demo provenance manifest checksum mismatch"):
+            _seed_demo(session_factory, old.id, actor, **_bundle_paths(path, local))
+        assert _tenant_rows(session_factory, old.id) == historical
+    other = grc_service.create_tenant("Independent", f"independent-{uuid4().hex}")
+    other_actor = _actor(session_factory, other.id)
+    service = CatalogImportService(lambda: SQLAlchemyUnitOfWork(session_factory))
+    user = [
+        service.import_catalog(other.id, path.read_bytes())
+        for path in (CATALOG_PATH, EU_AI_ACT_CATALOG_PATH)
+    ]
+    seeded = _seed_demo(session_factory, other.id, other_actor)
+    assert seeded.catalog_id != user[0].catalog.id
+    other_rows = _tenant_rows(session_factory, other.id)
+    assert len(other_rows["catalogs"]) == len(other_rows["catalog_revisions"]) == 4
+    with session_factory() as session:
+        endpoints = set(
+            session.scalars(
+                select(MappingMemberRecord.revision_id).where(
+                    MappingMemberRecord.tenant_id == other.id
+                )
+            )
+        )
+    assert endpoints.isdisjoint(result.revision.id for result in user)
+    for _ in range(2):
+        repeated = _seed_demo(session_factory, old.id, actor)
+        assert not repeated.applied and repeated.revision_id == first.revision_id
+        assert _tenant_rows(session_factory, old.id) == historical
+        assert _tenant_rows(session_factory, other.id) == other_rows
+
+
+def _bundle_paths(path: Path, local: Path) -> dict[str, Path]:
+    if path == CATALOG_PATH:
+        return {
+            "catalog_path": local,
+            "catalog_provenance_path": local.with_suffix(".provenance.json"),
+        }
+    return {"eu_ai_act_catalog_path": local}
+
+
+@pytest.mark.parametrize("path", [CATALOG_PATH, EU_AI_ACT_CATALOG_PATH])
+def test_manifest_integrity_before_and_after_seed(
+    grc_service, session_factory, tmp_path: Path, path: Path
+) -> None:
+    tenant = grc_service.create_tenant("Manifest", f"manifest-{uuid4().hex}")
+    actor = _actor(session_factory, tenant.id)
+    local = tmp_path / path.name
+    manifest = local.with_suffix(".provenance.json")
+    raw = path.read_bytes()
+    original = path.with_suffix(".provenance.json").read_bytes()
+    valid = json.loads(original)
+    other = EU_AI_ACT_CATALOG_PATH if path == CATALOG_PATH else CATALOG_PATH
+    variants = {
+        "consistent fake commit": original.replace(valid["upstream_commit"].encode(), b"0" * 40),
+        "added metadata": json.dumps({**valid, "unexpected": True}).encode(),
+        "missing attribution": json.dumps(
+            {k: v for k, v in valid.items() if k != "attribution"}
+        ).encode(),
+        "whitespace": original + b" ",
+        "malformed": b"{",
+        "swapped": other.with_suffix(".provenance.json").read_bytes(),
+    }
+    changes = {
+        "attribution": "Unrelated publisher",
+        "upstream_repository": "https://example.test/unrelated",
+        "upstream_commit": "0" * 40,
+        "upstream_path": "different/catalog.json",
+        "source_uri": "https://example.test/catalog.json",
+        "license_identifier": "MIT",
+        "upstream_license_path": "https://example.test/LICENSE",
+        "notes": "Different release notes",
+    }
+    if path == EU_AI_ACT_CATALOG_PATH:
+        changes["upstream_notice_path"] = "https://example.test/NOTICE"
+    for field, value in changes.items():
+        variants[field] = (json.dumps({**valid, field: value}, indent=2) + "\n").encode()
+    historical = _historical_bytes(path)
+    digest = hashlib.sha256(historical).hexdigest()
+    variants["substitution"] = original.replace(valid["bundled_sha256"].encode(), digest.encode())
+    for initialized in (False, True):
+        if initialized:
+            assert _seed_demo(session_factory, tenant.id, actor).applied
+        before = _tenant_rows(session_factory, tenant.id)
+        for case, modified in variants.items():
+            local.write_bytes(historical if case == "substitution" else raw)
+            manifest.write_bytes(modified)
+            with pytest.raises(
+                ValueError, match="^Demo provenance manifest checksum mismatch"
+            ) as exc:
+                _seed_demo(session_factory, tenant.id, actor, **_bundle_paths(path, local))
+            assert manifest.name in str(exc.value), case
+            assert _tenant_rows(session_factory, tenant.id) == before, case
+
+
+def test_approved_artifacts_read_once_per_seed(grc_service, session_factory, monkeypatch) -> None:
+    tenant = grc_service.create_tenant("Read once", f"once-{uuid4().hex}")
+    actor = _actor(session_factory, tenant.id)
+    catalogs = (CATALOG_PATH, EU_AI_ACT_CATALOG_PATH)
+    reads = dict.fromkeys((*catalogs, *(p.with_suffix(".provenance.json") for p in catalogs)), 0)
+    original = Path.read_bytes
+
+    def read(path: Path) -> bytes:
+        if path in reads:
+            reads[path] += 1
+        return original(path)
+
+    monkeypatch.setattr(Path, "read_bytes", read)
+    for run in (1, 2):
+        assert _seed_demo(session_factory, tenant.id, actor).applied == (run == 1)
+        assert set(reads.values()) == {run}
+
+
+@pytest.mark.parametrize("path", [CATALOG_PATH, EU_AI_ACT_CATALOG_PATH])
+def test_bundle_integrity_before_and_after_seed(
+    grc_service, session_factory, tmp_path: Path, path: Path, monkeypatch
+) -> None:
+    tenant = grc_service.create_tenant("Integrity", f"integrity-{uuid4().hex}")
+    actor = _actor(session_factory, tenant.id)
+    local = tmp_path / path.name
+    manifest = local.with_suffix(".provenance.json")
+    original = path.with_suffix(".provenance.json").read_bytes()
+    valid = json.loads(original)
+    kwargs = _bundle_paths(path, local)
+    uid = UPSTREAM_CATALOG_UUID if path == CATALOG_PATH else EU_AI_ACT_CATALOG_UUID
+    pins = ai_demo_module._APPROVED_ARTIFACTS
+    rows = _tenant_rows(session_factory, tenant.id)
+    for field, error in {
+        "substitution": "Approved demo artifact checksum mismatch",
+        "uuid": "Catalog UUID mismatch",
+        "oscal-version": "Catalog OSCAL version mismatch",
+        "schema": "Invalid OSCAL catalog",
+        "attribution": "Missing required provenance",
+        "sha256": "Bundled catalog checksum mismatch",
+        "upstream_revision": "Inconsistent provenance",
+        "upstream_blob_url": "Inconsistent provenance",
+        "upstream_sha256": "Bundled catalog checksum mismatch",
+        "bundled_sha256": "Bundled catalog checksum mismatch",
+        "redistributed_unmodified": "Inconsistent provenance",
+    }.items():
+        raw = path.read_bytes()
+        data = valid.copy()
+        if field == "substitution":
+            raw = _historical_bytes(path)
+            data["upstream_sha256"] = data["bundled_sha256"] = hashlib.sha256(raw).hexdigest()
+        elif field in ("uuid", "oscal-version", "schema"):
+            doc = json.loads(raw)
+            if field == "uuid":
+                doc["catalog"]["uuid"] = str(uuid4())
+            elif field == "schema":
+                del doc["catalog"]["metadata"]["title"]
+            else:
+                doc["catalog"]["metadata"]["oscal-version"] = "1.1.3"
+            raw = json.dumps(doc).encode()
+            data["upstream_sha256"] = data["bundled_sha256"] = hashlib.sha256(raw).hexdigest()
+        elif field == "attribution":
+            del data[field]
+        else:
+            data[field] = "invalid"
+        local.write_bytes(raw)
+        fixture = json.dumps(data).encode()
+        manifest.write_bytes(fixture)
+        # Test-only sidecar approval reaches the inner checks without changing the catalog pin.
+        approved = replace(pins[uid], provenance_sha256=hashlib.sha256(fixture).hexdigest())
+        with monkeypatch.context() as patch:
+            patch.setattr(ai_demo_module, "_APPROVED_ARTIFACTS", {**pins, uid: approved})
+            with pytest.raises(ValueError, match=f"^{error}"):
+                _seed_demo(session_factory, tenant.id, actor, **kwargs)
+        assert _tenant_rows(session_factory, tenant.id) == rows
+    _seed_demo(session_factory, tenant.id, actor)
+    rows = _tenant_rows(session_factory, tenant.id)
+    local.write_bytes(path.read_bytes() + b" ")
+    manifest.write_bytes(original)
+    with pytest.raises(ValueError, match="^Bundled catalog checksum mismatch"):
+        _seed_demo(session_factory, tenant.id, actor, **kwargs)
+    assert _tenant_rows(session_factory, tenant.id) == rows
+
+
+def test_eu_import_failure_rolls_back_core(grc_service, session_factory, monkeypatch) -> None:
+    tenant = grc_service.create_tenant("Rollback", f"rollback-{uuid4().hex}")
+    actor = _actor(session_factory, tenant.id)
+    before = _tenant_rows(session_factory, tenant.id)
+    original = CatalogImportService.import_catalog
+
+    def fail_after_eu_import(*args, **kwargs):
+        result = original(*args, **kwargs)
+        if result.revision.oscal_document_uuid == EU_AI_ACT_CATALOG_UUID:
+            raise RuntimeError("Injected EU import failure")
+        return result
+
+    monkeypatch.setattr(CatalogImportService, "import_catalog", fail_after_eu_import)
+    with pytest.raises(RuntimeError, match="Injected EU import failure"):
+        _seed_demo(session_factory, tenant.id, actor)
+    assert _tenant_rows(session_factory, tenant.id) == before
+
+
+def test_stale_core_marker_is_not_success(grc_service, session_factory) -> None:
+    tenant = grc_service.create_tenant("Stale", f"stale-{uuid4().hex}")
+    actor = _actor(session_factory, tenant.id)
+    with session_factory.begin() as session:
+        session.add(DemoSeedRunRecord(tenant_id=tenant.id, seed_name=SEED_NAME))
+    before = _tenant_rows(session_factory, tenant.id)
+    with pytest.raises(RuntimeError, match="historical demo SSP"):
+        _seed_demo(session_factory, tenant.id, actor)
+    assert _tenant_rows(session_factory, tenant.id) == before
 
 
 def test_governance_coverage_extension_restores_missing_marker_for_complete_state(
@@ -1186,14 +1449,9 @@ def test_ai_governance_demo_seed_publishes_semantically_consistent_chain(
     # Historical version references are pinned along the whole chain.
     assert ssp["import-profile"]["href"].endswith(f"/{seeded.revision_id}/export")
     assert plan["import-ssp"]["href"].endswith(f"/{seeded.ssp_version_id}/export")
-    assert results["import-ap"]["href"].endswith(
-        f"/{seeded.assessment_plan_version_id}/export"
-    )
+    assert results["import-ap"]["href"].endswith(f"/{seeded.assessment_plan_version_id}/export")
     assert chain["plan_version"].system_security_plan_version_id == seeded.ssp_version_id
-    assert (
-        chain["result_version"].assessment_plan_version_id
-        == seeded.assessment_plan_version_id
-    )
+    assert chain["result_version"].assessment_plan_version_id == seeded.assessment_plan_version_id
 
     # --- SSP: approved controls, safeguard/component associations, contributions ---
     assert ssp["system-characteristics"]["system-name"] == SYSTEM_NAME
@@ -1313,9 +1571,7 @@ def test_ai_governance_demo_seed_publishes_semantically_consistent_chain(
     model_activity_uuid = activities_by_objective[MODEL_VERSION_OBJECTIVE_ID][0]
     model_activity = activities[model_activity_uuid]
     assert _selected_controls(model_activity["related-controls"]) == [MODEL_VERSION_CONTROL_ID]
-    assert _selected_objectives(model_activity["related-controls"]) == [
-        MODEL_VERSION_OBJECTIVE_ID
-    ]
+    assert _selected_objectives(model_activity["related-controls"]) == [MODEL_VERSION_OBJECTIVE_ID]
     assert len(model_activity["steps"]) >= 2
 
     adopted_component_uuids = {
@@ -1381,15 +1637,12 @@ def test_ai_governance_demo_seed_publishes_semantically_consistent_chain(
         assert {item["subject-uuid"] for item in observation["subjects"]} == _subject_uuids(
             model_task
         )
-        assert (
-            result_start <= datetime.fromisoformat(observation["collected"]) <= result_end
-        )
+        assert result_start <= datetime.fromisoformat(observation["collected"]) <= result_end
         assert "ictional" in observation["description"]
         for release_record in SAMPLED_RELEASE_RECORDS:
             assert release_record in observation["description"]
         evidence_resources = [
-            resources[item["href"].removeprefix("#")]
-            for item in observation["relevant-evidence"]
+            resources[item["href"].removeprefix("#")] for item in observation["relevant-evidence"]
         ]
         assert len(evidence_resources) == 2
         evidence_titles = " ".join(item["title"] for item in evidence_resources).lower()
@@ -1399,8 +1652,7 @@ def test_ai_governance_demo_seed_publishes_semantically_consistent_chain(
             assert "ictional" in resource["title"]
             assert "not real or verified evidence" in resource["description"]
             assert all(
-                link["href"].startswith(FICTIONAL_EVIDENCE_PREFIX)
-                for link in resource["rlinks"]
+                link["href"].startswith(FICTIONAL_EVIDENCE_PREFIX) for link in resource["rlinks"]
             )
 
     # The finding explains the objective-level conclusion and does not judge the control.
@@ -1466,5 +1718,3 @@ def test_ai_governance_demo_seed_rolls_back_mid_lifecycle_failure(
 
     no_op = _seed_demo(session_factory, tenant.id, actor_id)
     assert no_op.applied is False
-
-

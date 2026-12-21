@@ -242,6 +242,7 @@ def _seed_ai_governance_demo(
     catalog_path: Path,
     catalog_provenance_path: Path,
     eu_ai_act_catalog_path: Path,
+    eu_ai_act_provenance_path: Path | None = None,
     mapping_draft_path: Path,
 ) -> str:
     result = seed_ai_governance_demo(
@@ -251,6 +252,7 @@ def _seed_ai_governance_demo(
         catalog_path=catalog_path,
         catalog_provenance_path=catalog_provenance_path,
         eu_ai_act_catalog_path=eu_ai_act_catalog_path,
+        eu_ai_act_provenance_path=eu_ai_act_provenance_path,
         mapping_draft_path=mapping_draft_path,
     )
     outcome = "applied" if result.applied else "already applied"
@@ -265,6 +267,7 @@ def _seed_ai_governance_demo_local(
     catalog_path: Path,
     catalog_provenance_path: Path,
     eu_ai_act_catalog_path: Path,
+    eu_ai_act_provenance_path: Path | None = None,
     mapping_draft_path: Path,
 ) -> str:
     if get_settings().auth_mode != "demo":
@@ -278,6 +281,7 @@ def _seed_ai_governance_demo_local(
         catalog_path=catalog_path,
         catalog_provenance_path=catalog_provenance_path,
         eu_ai_act_catalog_path=eu_ai_act_catalog_path,
+        eu_ai_act_provenance_path=eu_ai_act_provenance_path,
         mapping_draft_path=mapping_draft_path,
     )
 
@@ -298,9 +302,7 @@ def main() -> None:
     tenant.add_argument("--slug", required=True)
     importer = commands.add_parser(
         "import-catalog",
-        help=(
-            "Validate and import a supported OSCAL Catalog file (JSON or YAML) into a tenant."
-        ),
+        help=("Validate and import a supported OSCAL Catalog file (JSON or YAML) into a tenant."),
     )
     importer.add_argument("--tenant-id", required=True, type=UUID)
     importer.add_argument("--file", required=True, type=Path)
@@ -373,6 +375,12 @@ def main() -> None:
         default=_default_eu_nist_mapping_draft_path(),
         help="Path to the EU AI Act to NIST GenAI draft mapping input.",
     )
+    for demo_parser in (ai_demo, ai_demo_local):
+        demo_parser.add_argument(
+            "--eu-ai-act-provenance-file",
+            type=Path,
+            help="EU catalog provenance (default: adjacent .provenance.json file).",
+        )
     arguments = parser.parse_args()
 
     if arguments.command == "bootstrap-demo":
@@ -430,6 +438,7 @@ def main() -> None:
                 catalog_path=arguments.catalog_file,
                 catalog_provenance_path=arguments.catalog_provenance_file,
                 eu_ai_act_catalog_path=arguments.eu_ai_act_catalog_file,
+                eu_ai_act_provenance_path=arguments.eu_ai_act_provenance_file,
                 mapping_draft_path=arguments.mapping_draft_file,
             )
         except (OSError, ValueError, EntityNotFoundError, RuntimeError, CommandError) as exc:
@@ -441,6 +450,7 @@ def main() -> None:
                 catalog_path=arguments.catalog_file,
                 catalog_provenance_path=arguments.catalog_provenance_file,
                 eu_ai_act_catalog_path=arguments.eu_ai_act_catalog_file,
+                eu_ai_act_provenance_path=arguments.eu_ai_act_provenance_file,
                 mapping_draft_path=arguments.mapping_draft_file,
             )
         except (OSError, ValueError, EntityNotFoundError, RuntimeError, CommandError) as exc:

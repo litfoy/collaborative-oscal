@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Collaborative OSCAL Authors.
 
+import hashlib
 import json
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -17,6 +18,7 @@ from collaborative_oscal_oscal.catalog_index import (
     canonical_json_sha256,
     project_catalog_indexes,
 )
+from collaborative_oscal_oscal.control_view import collect_link_resource_ids, project_control
 from collaborative_oscal_oscal.versions import (
     JSON_SCHEMA_OSCAL_VERSIONS,
     OSCAL_VERSION_ORDER,
@@ -26,6 +28,7 @@ from collaborative_oscal_oscal.versions import (
 from jsonschema import Draft7Validator
 from sqlalchemy import func, select
 
+from app.application.catalog_browsing import CatalogBrowsingService
 from app.application.catalog_import import (
     CatalogImportMetadata,
     CatalogImportService,
@@ -135,26 +138,45 @@ def test_real_bsi_catalog_validates_as_oscal_1_1_3_without_data_loss() -> None:
     assert any(group.parent_path is not None for group in groups)
 
 
+@pytest.mark.parametrize("manifest", sorted(BSI_CATALOG_PATH.parent.glob("*.provenance.json")))
+def test_catalog_manifest_matches_every_bundled_copy(manifest: Path) -> None:
+    data = json.loads(manifest.read_bytes())
+    assert data["redistributed_unmodified"] is True
+    assert len(data["upstream_commit"]) == 40
+    assert data["upstream_commit"] in data["source_uri"]
+    assert data["upstream_commit"] in data["upstream_license_path"]
+    assert data["attribution"] and data["license_identifier"]
+    assert data.get("upstream_blob_url", data["source_uri"]) == data["source_uri"]
+    assert data.get("sha256", data["bundled_sha256"]) == data["bundled_sha256"]
+    copies = data.get("bundled_copies") or [data["bundled_location"]]
+    for copy in copies:
+        raw = (Path(__file__).parents[3] / copy).read_bytes()
+        assert hashlib.sha256(raw).hexdigest() == data["upstream_sha256"] == data["bundled_sha256"]
+
+
 @pytest.mark.parametrize(
-    ("path", "expected_classification"),
+    ("filename", "side", "counts", "digest"),
     [
         (
-            Path(__file__).parents[3] / "examples" / "catalogs" / "eu_ai_act_catalog.json",
-            "regulation",
+            "eu_ai_act_catalog.json",
+            "source",
+            (17, 50, 4),
+            "54fc233fdc4810227be28efd08dd1b0dca7b1eb85b55a337d5d0ad15062243f5",
         ),
         (
-            Path(__file__).parents[3]
-            / "examples"
-            / "catalogs"
-            / "nist-ai-rmf-gen-ai-1.0.0-catalog.json",
-            "external-guidance",
+            "nist-ai-rmf-gen-ai-1.0.0-catalog.json",
+            "target",
+            (53, 466, 0),
+            "5d23b8f05ab5d8e96c552e2a9dcc1f0da9062fe9dcbe61b8de3136edf4cb703e",
         ),
     ],
 )
 def test_bundled_governance_catalogs_validate_with_official_oscal_1_1_2_schema(
-    path: Path, expected_classification: str
+    filename: str, side: str, counts: tuple[int, int, int], digest: str
 ) -> None:
+    path = BSI_CATALOG_PATH.parent / filename
     content = path.read_bytes()
+    assert hashlib.sha256(content).hexdigest() == digest
 
     outcome = validate_catalog_bytes(content)
 
@@ -169,14 +191,61 @@ def test_bundled_governance_catalogs_validate_with_official_oscal_1_1_2_schema(
     ).validate(outcome.document)
 
     resources = outcome.document["catalog"].get("back-matter", {}).get("resources", [])
-    typed_resources = [
-        prop
+    assert outcome.document == json.loads(content)
+    groups, controls = project_catalog_indexes(outcome.document)
+    assert (len(groups), len(controls), len(resources)) == counts
+    ids = {control.oscal_control_id for control in controls}
+    assert len(ids) == len(controls)
+    group_paths = {group.structural_path for group in groups}
+    assert all(control.group_path in group_paths for control in controls)
+    references: set[str] = set()
+    for control in controls:
+        node = outcome.document
+        for token in control.structural_path.strip("/").split("/"):
+            node = node[int(token)] if isinstance(node, list) else node[token]
+        assert node["id"] == control.oscal_control_id
+        references.update(collect_link_resource_ids(project_control(node)))
+    assert references == {resource["uuid"] for resource in resources}
+    assert len(references) == len(resources)
+    assert all(resource["rlinks"] for resource in resources)
+    assert not any(
+        prop.get("name") == "type" and prop.get("value") == "regulation"
         for resource in resources
         for prop in resource.get("props", [])
-        if prop.get("name") == "type" and prop.get("ns") == OSCAL_STANDARD_NAMESPACE
-    ]
-    assert typed_resources
-    assert expected_classification in {prop.get("value") for prop in typed_resources}
+    )
+    if side == "target":
+        assert "links" not in outcome.document["catalog"]["metadata"]
+        assert "back-matter" not in outcome.document["catalog"]
+    draft = path.parents[1] / "mappings" / "eu-ai-act_to_nist-genai_mapping-draft.json"
+    entries = json.loads(draft.read_bytes())["mappings"]
+    assert len(entries) == 12
+    assert all(entry[f"{side}_control_id"] in ids for entry in entries)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("classified", [False, True])
+def test_optional_publisher_conventions_round_trip(grc_service, session_factory, classified: bool):
+    tenant = grc_service.create_tenant("Publisher", f"publisher-{uuid4().hex}")
+    document = _catalog_document("1.1.2")
+    catalog = document["catalog"]
+    catalog["metadata"].pop("links")
+    if classified:
+        catalog["back-matter"]["resources"][0]["props"] = [
+            {"name": "type", "ns": OSCAL_STANDARD_NAMESPACE, "value": "regulation"},
+            {"name": "custom", "ns": "https://example.test/extension", "value": "preserve"},
+        ]
+    service = CatalogImportService(lambda: SQLAlchemyUnitOfWork(session_factory))
+    result = service.import_catalog(
+        tenant.id,
+        _json_bytes(document),
+        metadata=CatalogImportMetadata(source_organization="Publisher A" if classified else "B"),
+    )
+    assert (
+        CatalogBrowsingService(session_factory).get_revision_document(
+            tenant.id, result.catalog.id, result.revision.id
+        )
+        == document
+    )
 
 
 @pytest.mark.parametrize("oscal_version", OSCAL_VERSION_ORDER)
@@ -215,10 +284,7 @@ def test_locally_authored_catalog_validates_for_each_supported_version(
         for model in (OscalDocumentModel.CATALOG, OscalDocumentModel.PROFILE)
         for version in JSON_SCHEMA_OSCAL_VERSIONS
     ]
-    + [
-        (OscalDocumentModel.MAPPING, version)
-        for version in ("1.2.2", "1.2.3")
-    ],
+    + [(OscalDocumentModel.MAPPING, version) for version in ("1.2.2", "1.2.3")],
 )
 def test_schema_registry_selects_the_official_model_and_version(
     model: OscalDocumentModel, oscal_version: str

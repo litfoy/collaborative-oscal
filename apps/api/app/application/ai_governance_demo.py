@@ -9,9 +9,9 @@ from collections.abc import Callable
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from pathlib import Path
+from types import MappingProxyType
 from uuid import UUID, uuid4
 
-from collaborative_oscal_oscal.catalog_index import canonical_json_sha256
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, sessionmaker
@@ -41,8 +41,9 @@ from app.persistence.command_boundary import (
 )
 from app.persistence.identity import SQLIdentityRepository
 from app.persistence.models import (
+    AssessmentPlanVersionRecord,
+    AssessmentResultVersionRecord,
     CatalogControlIndexRecord,
-    CatalogRecord,
     CatalogRevisionRecord,
     DemoSeedRunRecord,
     InformationSystemRecord,
@@ -69,6 +70,27 @@ UPSTREAM_CATALOG_UUID = UUID("1cead03a-d26a-400d-b16b-169816e2e592")
 UPSTREAM_CATALOG_OSCAL_VERSION = "1.1.2"
 EU_AI_ACT_CATALOG_UUID = UUID("f7b7352c-0824-4be8-b246-5c745d51c84b")
 EU_AI_ACT_CATALOG_OSCAL_VERSION = "1.1.2"
+
+
+@dataclass(frozen=True, slots=True)
+class _ApprovedCatalogArtifact:
+    catalog_sha256: str
+    provenance_sha256: str
+
+
+# Demo release pins, independent of the operator-supplied sidecars. Not import policy.
+_APPROVED_ARTIFACTS = MappingProxyType(
+    {
+        UPSTREAM_CATALOG_UUID: _ApprovedCatalogArtifact(
+            catalog_sha256="5d23b8f05ab5d8e96c552e2a9dcc1f0da9062fe9dcbe61b8de3136edf4cb703e",
+            provenance_sha256="65c4db613217012f3ed2ebd07bf06d996df427f62c97b034e1e21fbe74be445c",
+        ),
+        EU_AI_ACT_CATALOG_UUID: _ApprovedCatalogArtifact(
+            catalog_sha256="54fc233fdc4810227be28efd08dd1b0dca7b1eb85b55a337d5d0ad15062243f5",
+            provenance_sha256="cadbddb2ee2a6120679e796c3a482fac3b7694194fffbc322e4e329a1f0fcfe6",
+        ),
+    }
+)
 
 PRIORITIZED_CONTROL_IDS = (
     "MG-2.2-006",
@@ -114,6 +136,7 @@ def seed_ai_governance_demo(
     catalog_path: Path,
     catalog_provenance_path: Path,
     eu_ai_act_catalog_path: Path,
+    eu_ai_act_provenance_path: Path | None = None,
     mapping_draft_path: Path,
 ) -> AIGovernanceDemoSeedResult:
     """Apply the demo seed as one atomic, gated batch command (ADR 0029 10).
@@ -133,6 +156,8 @@ def seed_ai_governance_demo(
             catalog_path=catalog_path,
             catalog_provenance_path=catalog_provenance_path,
             eu_ai_act_catalog_path=eu_ai_act_catalog_path,
+            eu_ai_act_provenance_path=eu_ai_act_provenance_path
+            or eu_ai_act_catalog_path.with_suffix(".provenance.json"),
             mapping_draft_path=mapping_draft_path,
         ),
         limits=limits,
@@ -148,6 +173,7 @@ def _seed_ai_governance_demo_once(
     catalog_path: Path,
     catalog_provenance_path: Path,
     eu_ai_act_catalog_path: Path,
+    eu_ai_act_provenance_path: Path,
     mapping_draft_path: Path,
 ) -> AIGovernanceDemoSeedResult:
     with boundary.transaction() as session:
@@ -166,12 +192,20 @@ def _seed_ai_governance_demo_once(
         def unit_of_work_factory() -> SQLAlchemyUnitOfWork:
             return SQLAlchemyUnitOfWork(scoped_factory)
 
-        catalog, revision = _ensure_upstream_catalog(
-            session,
-            tenant_id=tenant_id,
-            catalog_path=catalog_path,
-            catalog_provenance_path=catalog_provenance_path,
-            unit_of_work_factory=unit_of_work_factory,
+        importer = CatalogImportService(unit_of_work_factory)
+        nist_bundle = _read_demo_catalog(
+            importer,
+            catalog_path,
+            catalog_provenance_path,
+            UPSTREAM_CATALOG_UUID,
+            UPSTREAM_CATALOG_OSCAL_VERSION,
+        )
+        eu_bundle = _read_demo_catalog(
+            importer,
+            eu_ai_act_catalog_path,
+            eu_ai_act_provenance_path,
+            EU_AI_ACT_CATALOG_UUID,
+            EU_AI_ACT_CATALOG_OSCAL_VERSION,
         )
 
         if session.scalar(
@@ -180,22 +214,25 @@ def _seed_ai_governance_demo_once(
                 DemoSeedRunRecord.seed_name == SEED_NAME,
             )
         ):
+            pinned = _pinned_demo_nist_revision_from_historical_references(
+                session, tenant_id=tenant_id
+            )
+            _validate_prioritized_controls(session, tenant_id, pinned.id)
             extension = _seed_governance_coverage_extension(
                 session,
                 tenant_id=tenant_id,
                 actor_id=actor_id,
-                eu_ai_act_catalog_path=eu_ai_act_catalog_path,
+                eu_bundle=eu_bundle,
+                importer=importer,
                 mapping_draft_path=mapping_draft_path,
-                nist_catalog=catalog,
-                nist_revision=revision,
-                core_seed_applied_in_this_run=False,
+                nist_catalog_id=pinned.catalog_id,
+                nist_revision_id=pinned.id,
                 begin_scope=begin_scope,
-                unit_of_work_factory=unit_of_work_factory,
             )
             return AIGovernanceDemoSeedResult(
                 applied=extension.applied,
-                catalog_id=catalog.id,
-                revision_id=revision.id,
+                catalog_id=pinned.catalog_id,
+                revision_id=pinned.id,
                 system_id=None,
                 ssp_version_id=None,
                 assessment_plan_version_id=None,
@@ -215,6 +252,13 @@ def _seed_ai_governance_demo_once(
                 "Refusing to create duplicate content."
             )
 
+        if session.get(DemoSeedRunRecord, (tenant_id, GOVERNANCE_COVERAGE_SEED_NAME)) or not (
+            _governance_coverage_seed_state(session, tenant_id=tenant_id).is_empty
+        ):
+            raise RuntimeError("Governance coverage exists without the core demo marker.")
+        # No demo pin exists. Never append to a user catalog based on its document UUID.
+        imported = importer.import_catalog(tenant_id, nist_bundle[0], metadata=nist_bundle[1])
+        catalog, revision = imported.catalog, imported.revision
         _validate_prioritized_controls(session, tenant_id, revision.id)
 
         definitions = ComponentDefinitionService(begin_scope)
@@ -971,13 +1015,12 @@ def _seed_ai_governance_demo_once(
             session,
             tenant_id=tenant_id,
             actor_id=actor_id,
-            eu_ai_act_catalog_path=eu_ai_act_catalog_path,
+            eu_bundle=eu_bundle,
+            importer=importer,
             mapping_draft_path=mapping_draft_path,
-            nist_catalog=catalog,
-            nist_revision=revision,
-            core_seed_applied_in_this_run=True,
+            nist_catalog_id=catalog.id,
+            nist_revision_id=revision.id,
             begin_scope=begin_scope,
-            unit_of_work_factory=unit_of_work_factory,
         )
 
         return AIGovernanceDemoSeedResult(
@@ -1042,48 +1085,80 @@ class _GovernanceCoverageSeedState:
         return f"{base}; issues: {'; '.join(self.consistency_issues)}"
 
 
-def _latest_catalog_revision_for_document(
-    session: Session,
-    *,
-    tenant_id: UUID,
-    document_uuid: UUID,
-) -> CatalogRevisionRecord | None:
-    return session.scalar(
-        select(CatalogRevisionRecord)
-        .where(
-            CatalogRevisionRecord.tenant_id == tenant_id,
-            CatalogRevisionRecord.oscal_document_uuid == document_uuid,
+def _read_demo_catalog(
+    importer: CatalogImportService,
+    path: Path,
+    manifest: Path,
+    expected_uuid: UUID,
+    expected_oscal_version: str,
+) -> tuple[bytes, CatalogImportMetadata]:
+    approved = _APPROVED_ARTIFACTS[expected_uuid]
+    manifest_bytes = manifest.read_bytes()
+    if hashlib.sha256(manifest_bytes).hexdigest() != approved.provenance_sha256:
+        raise ValueError(
+            f"Demo provenance manifest checksum mismatch for {manifest.name}. "
+            "Restore the approved manifest for this catalog release."
         )
-        .order_by(CatalogRevisionRecord.revision_number.desc(), CatalogRevisionRecord.id.desc())
+    provenance = json.loads(manifest_bytes)
+    required = (
+        "upstream_repository",
+        "upstream_commit",
+        "upstream_path",
+        "source_uri",
+        "upstream_license_path",
+        "license_identifier",
+        "attribution",
     )
-
-
-def _catalog_revision_by_document_and_digest(
-    session: Session,
-    *,
-    tenant_id: UUID,
-    document_uuid: UUID,
-    content_sha256: str,
-) -> CatalogRevisionRecord | None:
-    return session.scalar(
-        select(CatalogRevisionRecord)
-        .where(
-            CatalogRevisionRecord.tenant_id == tenant_id,
-            CatalogRevisionRecord.oscal_document_uuid == document_uuid,
-            CatalogRevisionRecord.content_sha256 == content_sha256,
+    if not isinstance(provenance, dict) or any(
+        not isinstance(provenance.get(key), str) or not provenance[key].strip() for key in required
+    ):
+        raise ValueError(f"Missing required provenance in {manifest}.")
+    commit = provenance["upstream_commit"]
+    base = f"{provenance['upstream_repository']}/blob/{commit}"
+    source = f"{base}/{provenance['upstream_path']}"
+    if (
+        len(commit) != 40
+        or any(ch not in "0123456789abcdef" for ch in commit)
+        or provenance["source_uri"] != source
+        or provenance.get("upstream_blob_url", source) != source
+        or provenance.get("upstream_revision", commit) != commit
+        or provenance["upstream_license_path"] != f"{base}/LICENSE"
+        or provenance["license_identifier"] != "Apache-2.0"
+        or (
+            expected_uuid == EU_AI_ACT_CATALOG_UUID
+            and provenance.get("upstream_notice_path") != f"{base}/NOTICE"
         )
-        .order_by(CatalogRevisionRecord.revision_number.desc(), CatalogRevisionRecord.id.desc())
-    )
-
-
-def _load_catalog_document(path: Path, *, expected_uuid: UUID, expected_oscal_version: str) -> dict:
+        or provenance.get("redistributed_unmodified") is not True
+    ):
+        raise ValueError(f"Inconsistent provenance in {manifest}.")
     content = path.read_bytes()
-    document = json.loads(content)
+    digest = hashlib.sha256(content).hexdigest()
+    if (
+        provenance.get("upstream_sha256") != digest
+        or provenance.get("bundled_sha256") != digest
+        or provenance.get("sha256", digest) != digest
+    ):
+        raise ValueError(f"Bundled catalog checksum mismatch for {path}.")
+    outcome = importer.validate_catalog(content)
+    document = outcome.document
+    if not outcome.result.valid or document is None:
+        raise ValueError(f"Invalid OSCAL catalog: {path}.")
     if UUID(document["catalog"]["uuid"]) != expected_uuid:
         raise ValueError(f"Catalog UUID mismatch for {path}.")
     if document["catalog"]["metadata"]["oscal-version"] != expected_oscal_version:
         raise ValueError(f"Catalog OSCAL version mismatch for {path}.")
-    return document
+    if digest != approved.catalog_sha256:
+        raise ValueError(f"Approved demo artifact checksum mismatch for {path}.")
+    return content, CatalogImportMetadata(
+        source_uri=source,
+        source_organization=provenance["attribution"],
+        license_identifier=provenance["license_identifier"],
+        catalog_name=(
+            "EU Artificial Intelligence Act - Regulation (EU) 2024/1689"
+            if expected_uuid == EU_AI_ACT_CATALOG_UUID
+            else None
+        ),
+    )
 
 
 def _seed_governance_coverage_extension(
@@ -1091,23 +1166,24 @@ def _seed_governance_coverage_extension(
     *,
     tenant_id: UUID,
     actor_id: UUID,
-    eu_ai_act_catalog_path: Path,
+    eu_bundle: tuple[bytes, CatalogImportMetadata],
+    importer: CatalogImportService,
     mapping_draft_path: Path,
-    nist_catalog: CatalogRecord,
-    nist_revision: CatalogRevisionRecord,
-    core_seed_applied_in_this_run: bool,
+    nist_catalog_id: UUID,
+    nist_revision_id: UUID,
     begin_scope: Callable[[], AbstractContextManager[Session]],
-    unit_of_work_factory: Callable[[], SQLAlchemyUnitOfWork],
 ) -> _GovernanceCoverageExtensionResult:
     marker_present = bool(
         session.scalar(
-        select(DemoSeedRunRecord.seed_name).where(
-            DemoSeedRunRecord.tenant_id == tenant_id,
-            DemoSeedRunRecord.seed_name == GOVERNANCE_COVERAGE_SEED_NAME,
-        )
+            select(DemoSeedRunRecord.seed_name).where(
+                DemoSeedRunRecord.tenant_id == tenant_id,
+                DemoSeedRunRecord.seed_name == GOVERNANCE_COVERAGE_SEED_NAME,
+            )
         )
     )
-    existing = _governance_coverage_seed_state(session, tenant_id=tenant_id)
+    existing = _governance_coverage_seed_state(
+        session, tenant_id=tenant_id, expected_target=(nist_catalog_id, nist_revision_id)
+    )
     if marker_present:
         if existing.is_complete:
             return _GovernanceCoverageExtensionResult(
@@ -1115,11 +1191,10 @@ def _seed_governance_coverage_extension(
                 system_id=None,
                 mapping_collection_id=None,
             )
-        if not existing.is_empty:
-            raise RuntimeError(
-                "Governance coverage seed marker exists but persisted data is incomplete. "
-                f"Refusing unsafe repair ({existing.diagnostic()})."
-            )
+        raise RuntimeError(
+            "Governance coverage seed marker exists but persisted data is incomplete. "
+            f"Refusing unsafe repair ({existing.diagnostic()})."
+        )
     elif existing.is_complete:
         session.execute(
             insert(DemoSeedRunRecord)
@@ -1141,28 +1216,21 @@ def _seed_governance_coverage_extension(
     if actor is None:
         raise ValueError("Actor identity does not exist.")
 
-    eu_catalog, eu_revision = _ensure_eu_ai_act_catalog(
+    _ensure_revision_contains_controls(
         session,
         tenant_id=tenant_id,
-        eu_ai_act_catalog_path=eu_ai_act_catalog_path,
-        unit_of_work_factory=unit_of_work_factory,
+        revision_id=nist_revision_id,
+        control_ids=_mapping_target_control_ids(mapping_draft_path),
+        reason="Pinned NIST revision cannot satisfy governance mapping targets",
     )
-
-    target_catalog_id, target_revision_id = _resolve_mapping_target_catalog_revision(
-        session,
-        tenant_id=tenant_id,
-        fallback_catalog_id=nist_catalog.id,
-        fallback_revision_id=nist_revision.id,
-        core_seed_applied_in_this_run=core_seed_applied_in_this_run,
-        mapping_draft_path=mapping_draft_path,
-    )
+    eu = importer.import_catalog(tenant_id, eu_bundle[0], metadata=eu_bundle[1])
 
     pairs = _mapping_pairs_from_draft(
         mapping_draft_path,
-        source_catalog_id=eu_catalog.id,
-        source_revision_id=eu_revision.id,
-        target_catalog_id=target_catalog_id,
-        target_revision_id=target_revision_id,
+        source_catalog_id=eu.catalog.id,
+        source_revision_id=eu.revision.id,
+        target_catalog_id=nist_catalog_id,
+        target_revision_id=nist_revision_id,
     )
 
     mappings = MappingService(begin_scope)
@@ -1250,47 +1318,8 @@ def _seed_governance_coverage_extension(
     )
 
 
-def _resolve_mapping_target_catalog_revision(
-    session: Session,
-    *,
-    tenant_id: UUID,
-    fallback_catalog_id: UUID,
-    fallback_revision_id: UUID,
-    core_seed_applied_in_this_run: bool,
-    mapping_draft_path: Path,
-) -> tuple[UUID, UUID]:
-    required_target_controls = _mapping_target_control_ids(mapping_draft_path)
-    if core_seed_applied_in_this_run:
-        _ensure_revision_contains_controls(
-            session,
-            tenant_id=tenant_id,
-            revision_id=fallback_revision_id,
-            control_ids=required_target_controls,
-            reason="Enriched NIST revision cannot satisfy governance mapping targets",
-        )
-        return fallback_catalog_id, fallback_revision_id
-
-    pinned = _pinned_demo_nist_revision_from_historical_references(session, tenant_id=tenant_id)
-    if pinned is None:
-        raise RuntimeError(
-            "Cannot establish historical demo NIST revision from persisted SSP references. "
-            "Refusing to create cross-revision mappings."
-        )
-    _ensure_revision_contains_controls(
-        session,
-        tenant_id=tenant_id,
-        revision_id=pinned.id,
-        control_ids=required_target_controls,
-        reason=(
-            "Historical demo NIST revision does not contain all governance mapping targets; "
-            "refusing to infer cross-revision equivalence"
-        ),
-    )
-    return pinned.catalog_id, pinned.id
-
-
 def _governance_coverage_seed_state(
-    session: Session, *, tenant_id: UUID
+    session: Session, *, tenant_id: UUID, expected_target: tuple[UUID, UUID] | None = None
 ) -> _GovernanceCoverageSeedState:
     issues: list[str] = []
     collections = [
@@ -1333,6 +1362,17 @@ def _governance_coverage_seed_state(
             except (KeyError, RuntimeError) as error:
                 issues.append(f"invalid target-resource href: {error}")
 
+            if expected_target and (target_catalog_id, target_revision_id) != expected_target:
+                issues.append("mapping target differs from the published SSP baseline")
+            if not session.scalar(
+                select(CatalogRevisionRecord.id).where(
+                    CatalogRevisionRecord.tenant_id == tenant_id,
+                    CatalogRevisionRecord.catalog_id == source_catalog_id,
+                    CatalogRevisionRecord.id == source_revision_id,
+                    CatalogRevisionRecord.oscal_document_uuid == EU_AI_ACT_CATALOG_UUID,
+                )
+            ):
+                issues.append("missing or incorrect EU mapping source")
             maps = mapping.get("maps", [])
             if not isinstance(maps, list):
                 issues.append("mapping pair maps payload must be an array")
@@ -1528,9 +1568,25 @@ def _ensure_revision_contains_controls(
 
 def _pinned_demo_nist_revision_from_historical_references(
     session: Session, *, tenant_id: UUID
-) -> CatalogRevisionRecord | None:
-    ssp_version = session.scalar(
+) -> CatalogRevisionRecord:
+    versions = session.scalars(
         select(SystemSecurityPlanVersionRecord)
+        .join(
+            AssessmentPlanVersionRecord,
+            (AssessmentPlanVersionRecord.tenant_id == tenant_id)
+            & (
+                AssessmentPlanVersionRecord.system_security_plan_version_id
+                == SystemSecurityPlanVersionRecord.id
+            ),
+        )
+        .join(
+            AssessmentResultVersionRecord,
+            (AssessmentResultVersionRecord.tenant_id == tenant_id)
+            & (
+                AssessmentResultVersionRecord.assessment_plan_version_id
+                == AssessmentPlanVersionRecord.id
+            ),
+        )
         .join(
             SystemSecurityPlanRecord,
             (SystemSecurityPlanRecord.tenant_id == SystemSecurityPlanVersionRecord.tenant_id)
@@ -1552,9 +1608,10 @@ def _pinned_demo_nist_revision_from_historical_references(
             SystemSecurityPlanVersionRecord.created_at.desc(),
             SystemSecurityPlanVersionRecord.id.desc(),
         )
-    )
-    if ssp_version is None:
-        return None
+    ).all()
+    if len({(v.catalog_id, v.revision_id) for v in versions}) != 1:
+        raise RuntimeError("Missing or ambiguous historical demo SSP baseline.")
+    ssp_version = versions[0]
 
     href = ssp_version.document["system-security-plan"]["import-profile"]["href"]
     href_catalog_id, href_revision_id = _catalog_revision_from_catalog_export_href(
@@ -1660,111 +1717,6 @@ def _mapping_pairs_from_draft(
             entries=tuple(entries),
         ),
     )
-
-
-def _ensure_upstream_catalog(
-    session: Session,
-    *,
-    tenant_id: UUID,
-    catalog_path: Path,
-    catalog_provenance_path: Path,
-    unit_of_work_factory: Callable[[], SQLAlchemyUnitOfWork],
-) -> tuple[CatalogRecord, CatalogRevisionRecord]:
-    provenance = json.loads(catalog_provenance_path.read_bytes())
-    content = catalog_path.read_bytes()
-    if hashlib.sha256(content).hexdigest() != provenance.get("sha256"):
-        raise ValueError("Bundled NIST GenAI catalog checksum mismatch.")
-    document = json.loads(content)
-    if UUID(document["catalog"]["uuid"]) != UPSTREAM_CATALOG_UUID:
-        raise ValueError("Bundled NIST GenAI catalog UUID mismatch.")
-    if document["catalog"]["metadata"]["oscal-version"] != UPSTREAM_CATALOG_OSCAL_VERSION:
-        raise ValueError("Bundled NIST GenAI catalog OSCAL version mismatch.")
-
-    canonical_digest = canonical_json_sha256(document)
-    existing = _catalog_revision_by_document_and_digest(
-        session,
-        tenant_id=tenant_id,
-        document_uuid=UPSTREAM_CATALOG_UUID,
-        content_sha256=canonical_digest,
-    )
-    if existing is not None:
-        catalog = session.get(CatalogRecord, existing.catalog_id)
-        if catalog is None:
-            raise RuntimeError("Catalog revision exists without catalog row.")
-        return catalog, existing
-
-    latest = _latest_catalog_revision_for_document(
-        session,
-        tenant_id=tenant_id,
-        document_uuid=UPSTREAM_CATALOG_UUID,
-    )
-
-    importer = CatalogImportService(unit_of_work_factory)
-    result = importer.import_catalog(
-        tenant_id,
-        content,
-        metadata=CatalogImportMetadata(
-            source_uri=str(provenance.get("source_uri") or ""),
-            source_organization=str(provenance.get("attribution") or ""),
-            license_identifier=str(provenance.get("license_identifier") or ""),
-            catalog_name="NIST AI Risk Management Framework Generattive AI Profile",
-        ),
-        target_catalog_id=latest.catalog_id if latest is not None else None,
-    )
-    catalog = session.get(CatalogRecord, result.catalog.id)
-    revision = session.get(CatalogRevisionRecord, result.revision.id)
-    if catalog is None or revision is None:
-        raise RuntimeError("Catalog import completed without persisted records.")
-    return catalog, revision
-
-
-def _ensure_eu_ai_act_catalog(
-    session: Session,
-    *,
-    tenant_id: UUID,
-    eu_ai_act_catalog_path: Path,
-    unit_of_work_factory: Callable[[], SQLAlchemyUnitOfWork],
-) -> tuple[CatalogRecord, CatalogRevisionRecord]:
-    document = _load_catalog_document(
-        eu_ai_act_catalog_path,
-        expected_uuid=EU_AI_ACT_CATALOG_UUID,
-        expected_oscal_version=EU_AI_ACT_CATALOG_OSCAL_VERSION,
-    )
-    canonical_digest = canonical_json_sha256(document)
-    existing = _catalog_revision_by_document_and_digest(
-        session,
-        tenant_id=tenant_id,
-        document_uuid=EU_AI_ACT_CATALOG_UUID,
-        content_sha256=canonical_digest,
-    )
-    if existing is not None:
-        catalog = session.get(CatalogRecord, existing.catalog_id)
-        if catalog is None:
-            raise RuntimeError("Catalog revision exists without catalog row.")
-        return catalog, existing
-
-    latest = _latest_catalog_revision_for_document(
-        session,
-        tenant_id=tenant_id,
-        document_uuid=EU_AI_ACT_CATALOG_UUID,
-    )
-    importer = CatalogImportService(unit_of_work_factory)
-    result = importer.import_catalog(
-        tenant_id,
-        eu_ai_act_catalog_path.read_bytes(),
-        metadata=CatalogImportMetadata(
-            source_uri="https://eur-lex.europa.eu/eli/reg/2024/1689/oj/eng",
-            source_organization="eu-ai-act-oscal maintainers",
-            license_identifier=None,
-            catalog_name="EU Artificial Intelligence Act - Regulation (EU) 2024/1689",
-        ),
-        target_catalog_id=latest.catalog_id if latest is not None else None,
-    )
-    catalog = session.get(CatalogRecord, result.catalog.id)
-    revision = session.get(CatalogRevisionRecord, result.revision.id)
-    if catalog is None or revision is None:
-        raise RuntimeError("EU AI Act catalog import completed without persisted records.")
-    return catalog, revision
 
 
 def _validate_seed_context(session: Session, tenant_id: UUID, actor_id: UUID) -> None:
