@@ -1,24 +1,36 @@
 # Collaborative OSCAL
 
-**Unser Ziel sind gemeinsame Compliance-Daten, unabhängige Prüfungen und nachvollziehbare Entscheidungen.**
+**Compliance as Code und fachliche Prüfung zusammenbringen**
 
-[English](README.md) · [Lokale Demo](#lokale-demo) · [Architektur](docs/architecture/overview.md) · [Mitwirken](CONTRIBUTING.md)
+[English](README.md) · [Lokale Demo](#lokale-demo) · [Architektur](docs/architecture/overview.md) · [Mitwirken](CONTRIBUTING.md) · [Roadmap](#roadmap-und-voraussetzungen-für-die-beta)
 
-Collaborative OSCAL ist eine selbst hostbare Open-Source-Anwendung für Governance, Risikomanagement und Compliance. Teams dokumentieren einmal, wie ein System eine Schutzmaßnahme umsetzt. Jeder Fachbereich prüft sie anschließend anhand seiner eigenen Anforderungen. Die Arbeit erfolgt im Browser und setzt weder Git- noch JSON-Kenntnisse voraus. [NIST OSCAL](https://pages.nist.gov/OSCAL/) ist das native Datenmodell.
+Collaborative OSCAL ist eine selbst hostbare Open-Source-Anwendung für Informationssicherheit, Datenschutz, Revision und Governance. Teams prüfen im Browser denselben veröffentlichten Systemstand. Jeder Fachbereich legt eigene Prüfziele fest und dokumentiert seine Feststellungen. Auch nach Änderungen bleibt nachvollziehbar, welche Fassung geprüft wurde.
+
+Die Anwendung nutzt [Compliance Trestle](https://github.com/oscal-compass/compliance-trestle) zur Validierung von [OSCAL-Dokumenten](https://pages.nist.gov/OSCAL/). Fachbereiche können ohne Git arbeiten und müssen kein JSON bearbeiten.
 
 > **Alpha · Nur fiktive Daten verwenden.** Ein unabhängiges Sicherheitsaudit steht aus. Die Anwendung eignet sich weder für den Produktivbetrieb noch für vertrauliche Daten oder verbindliche Compliance-Entscheidungen. Getrennte Prüfergebnisse lassen sich bereits dokumentieren. Die persönliche Unabhängigkeit der Prüfenden kann die Anwendung noch nicht nachweisen.
 
+## Was belegt ein bestandener Test?
+
+Im [Repository cncf-compliance von OSCAL Compass Lab](https://github.com/oscal-compass-lab/cncf-compliance) meldet Privateer für das Projekt Jaeger einen bestandenen Test. Das Werkzeug hat die Datei `GOVERNANCE.md` gefunden. Für die Prüfung der minimalen Rechtevergabe bleibt eine Frage offen. **Wer hat tatsächlich administrative Rechte?**
+
+![Zielbild für Jaeger. Prüfende verknüpfen das Privateer-Ergebnis mit einer eigenen Anforderung. Quellstände, Zuordnung und Begründung bleiben zur Feststellung erhalten.](./assets/collaborative-oscal-sources-de.svg)
+
+**Unser Ziel** ist, dass Engineering-Teams ihre bestehenden Trestle-Abläufe beibehalten können. Fachbereiche sollen fertige OSCAL-Dokumente aus mehreren Quellen mit eigenen Anforderungen verknüpfen und die verwendeten Fassungen und Zuordnungen für jede Entscheidung festhalten können.
+
+**Aktueller Stand** · Wir haben die Jaeger-Daten [außerhalb der Anwendung untersucht](#zusammenspiel-mit-oscal-compass). Die Zuordnung im Beispiel veranschaulicht eine mögliche fachliche Bewertung. Der direkte Lesezugriff auf Git ist für den Showcase geplant.
+
 ## Eine Schutzmaßnahme, drei Prüffragen
 
-Ein System nutzt Multifaktor-Authentifizierung (MFA). Drei Fachbereiche können vom selben veröffentlichten Systemsicherheitsplan (SSP) ausgehen und zu unterschiedlichen Ergebnissen kommen.
+Auch ohne externe Datenquellen können mehrere Teams denselben veröffentlichten Systemsicherheitsplan (System Security Plan, SSP) aus unterschiedlichen Blickwinkeln prüfen. Im Beispiel bestätigt ein automatisierter Test, dass bei der Anmeldung für alle Administrationskonten eine Mehrfaktor-Authentifizierung (MFA) erforderlich ist. Für welche weiteren Aktionen ist ein zweiter Faktor erforderlich?
 
-![Drei Teams prüfen unabhängig voneinander dieselbe dokumentierte Umsetzung der Mehrfaktor-Authentifizierung.](./assets/collaborative-oscal-vision.svg)
+![Drei Teams prüfen dieselbe dokumentierte Umsetzung der Mehrfaktor-Authentifizierung.](./assets/collaborative-oscal-vision.svg)
 
 - **Informationssicherheit** — Ist MFA für alle Administrationskonten verpflichtend?
 - **Datenschutz** — Lassen sich personenbezogene Daten ohne zweiten Faktor exportieren?
 - **KI-Governance** — Müssen sich Prüfende vor einer Modellfreigabe erneut authentifizieren?
 
-Jeder Fachbereich legt den Prüfumfang im eigenen Prüfplan (Assessment Plan, AP) fest und dokumentiert seine Feststellungen in den Prüfergebnissen (Assessment Results, AR). Die Anmeldung am Administrationskonto kann den Test bestehen, obwohl sich MFA bei der Modellfreigabe umgehen lässt. Eine Feststellung gilt für das jeweils geprüfte Ziel.
+Der Anmeldetest beantwortet die erste Frage. Für die anderen beiden müssen die Teams den Export und die Modellfreigabe gesondert untersuchen. Jeder Fachbereich hält seine Prüfziele im eigenen Prüfplan (Assessment Plan, AP) fest und dokumentiert Beobachtungen und Feststellungen in den Prüfergebnissen (Assessment Results, AR).
 
 ## Lokale Demo
 
@@ -80,7 +92,7 @@ Im schreibgeschützten Compliance Explorer ein System und **ein bis fünf Profil
 - **Operative Zuständigkeiten** erhalten [dauerhafte Kennungen](docs/architecture/responsibility-assignments.md). Entfernte Zuordnungen bleiben nachvollziehbar. Persönliche Zuweisungen warten zunächst auf Bestätigung, auch bei Selbstzuweisung. Sie bleiben anwendungsintern und werden nicht in OSCAL-Dokumente exportiert.
 - **Beteiligungshistorie** ist bisher im [Datenbankschema des Journals](docs/architecture/participation-journal.md) vorbereitet (29.1c4a). Die Anwendung erfasst noch keine Beteiligungsereignisse. Bei Systemen aus der Zeit vor der Aktivierung bleibt eine Lücke in der Historie. **Eine fehlende Historie belegt keine Unabhängigkeit.**
 
-Im nächsten Schritt (29.1c4b) sollen Ereignisse und ihre Reihenfolge in derselben Transaktion gespeichert werden. Das muss auch bei parallelen Änderungen der SSP-Zuordnungen und bei Rollbacks funktionieren. Spätere Pakete behandeln die verpflichtende Erfassung, Berechtigungen je Ressource, die Bestätigung von Zuständigkeiten, Prüfungsarten, persönliche Funktionstrennung und eine Mehrbenutzerdemo.
+Im nächsten Paket von ADR 0029 (29.1c4b) sollen Ereignisse und ihre Reihenfolge in derselben Transaktion gespeichert werden. Das muss auch bei parallelen Änderungen der SSP-Zuordnungen und bei Rollbacks funktionieren. Spätere Pakete behandeln die verpflichtende Erfassung, Berechtigungen je Ressource, die Bestätigung von Zuständigkeiten, Prüfungsarten, persönliche Funktionstrennung und eine Mehrbenutzerdemo.
 
 ## Architektur
 
@@ -92,7 +104,13 @@ Ein veröffentlichter Prüfplan verweist auf eine konkrete veröffentlichte SSP-
 
 Python ermöglicht die Wiederverwendung von [Compliance Trestle](https://github.com/oscal-compass/compliance-trestle) über einen [Adapter](docs/adr/0002-oscal-adapter-boundary.md). Die Validierung kombiniert Trestle-Modelle, einschlägige JSON-Schemas des NIST und anwendungsspezifische Integritätsprüfungen. Die semantische Prüfung ist noch unvollständig.
 
-Der Browser-Workflow ergänzt Werkzeuge von [OSCAL Compass](https://oscal-compass.dev/) wie [Agile Authoring](https://github.com/oscal-compass/compliance-trestle-agile-authoring) für GitOps. PostgreSQL ist die führende Datenquelle im Betrieb. Unterstützte OSCAL-Dokumente lassen sich als JSON austauschen. [Compliance to Policy](https://github.com/oscal-compass/compliance-to-policy) ist bislang nicht integriert.
+**Heute** nutzt die Demo einen unveränderten GenAI-Katalog aus [OSCAL Compass](https://oscal-compass.dev/). Teams können Anforderungen aus verschiedenen Katalogrevisionen über [Control Mappings](docs/control-mappings.md) verknüpfen. Ein Mapping beschreibt eine Beziehung. Ob eine Maßnahme das Prüfziel erfüllt, beurteilt das prüfende Team. Der REST-Import erwartet genau einen Ergebniseintrag und einen Verweis auf die ausgewählte AP-Version. Er erzeugt einen Arbeitsstand.
+
+**Was wir außerhalb der Anwendung erprobt haben.** Für das Projekt Jaeger haben wir veröffentlichte OSCAL-Dokumente aus zwei Revisionen von [OSCAL Compass Lab · cncf-compliance](https://github.com/oscal-compass-lab/cncf-compliance) verglichen. Beim Control `CNSC-188` meldete Privateer einen bestandenen Test mit mittlerer Konfidenz. Der Test fand die Datei `GOVERNANCE.md`. Wer tatsächlich welche Zugriffsrechte hat, bleibt offen.
+
+**Was der Showcase zeigen soll.** Eine Prüferin verknüpft das technische Control mit einer eigenen Anforderung zur Vergabe minimaler Rechte. Sie sieht, was der Test belegt, und hält fest, welche Nachweise sie noch braucht. Auch nach einer Aktualisierung soll sie die damalige Zuordnung und die zugrunde liegenden Dokumente wiederfinden können.
+
+Die untersuchten externen Assessment Results erfüllen die Anforderungen des bestehenden REST-Imports nicht. Für den Showcase planen wir eine separate, schreibgeschützte Ansicht. Eine direkte Anbindung an Git oder [Compliance to Policy](https://github.com/oscal-compass/compliance-to-policy) ist noch nicht verfügbar.
 
 Siehe [Architekturübersicht](docs/architecture/overview.md), [Domänenmodell](docs/architecture/domain-model.md), [Architecture Decision Records](docs/adr/README.md), [Concurrency-ADR](docs/adr/0022-aggregate-optimistic-concurrency.md), [SSP-ADR](docs/adr/0017-system-security-plans.md), [AP-ADR](docs/adr/0019-assessment-plans.md) und [AR-ADR](docs/adr/0020-assessment-results.md).
 
@@ -100,7 +118,15 @@ Schema-valide OSCAL-Dokumente beweisen weder regulatorische Konformität noch ga
 
 ## Roadmap und Voraussetzungen für die Beta
 
-Nach ADR 0029 stehen ein Systeminventar mit OSCAL Inventory Items, Risikobehandlung und Maßnahmenverfolgung über Plans of Action and Milestones (POA&M) zur Diskussion. Weitere Vorhaben sind wiederverwendbare, versionierte Nachweise, seitenübergreifende Explorer-Ansichten, gemeinsame Stammdaten für Beteiligte und Rollen, Katalogbearbeitung, Profile Resolution und genauere semantische Prüfungen. Umfang und Zeitplan sind offen.
+Die folgenden Ziele beschreiben die geplante Reihenfolge. Die Monate sind keine Veröffentlichungstermine.
+
+1. **Dezember 2026 · Beteiligungshistorie.** Das Datenbankschema für das Beteiligungsjournal (29.1c4a) abschließend prüfen und die Abnahme klären.
+2. **Januar 2027 · Showcase für die OSCAL-Compass-Community.** Den Live-Abruf aus einem öffentlichen Git-Repository im Frontend anstoßen, fertige OSCAL-Dokumente lesen und das Jaeger-Beispiel mit einer lokalen Anforderung verknüpfen. Zwei festgelegte Revisionen sollen sich auch dann vergleichen lassen, wenn es beim Abruf keine neuen Änderungen gibt. Das Quell-Repository bleibt unverändert.
+3. **Anschließend · ADR 0029 fortsetzen.** Beteiligungsereignisse und ihre Reihenfolge gemeinsam speichern (29.1c4b). Git-Metadaten allein belegen weder persönliche Beteiligung noch Unabhängigkeit.
+
+**Langfristig** sollen Teams mehrere externe Quellen mit eigenen OSCAL-Dokumenten verknüpfen können. Die Quellteams behalten die Hoheit über ihre Dokumente. Die Fachbereiche verantworten ihre Zuordnungen und Bewertungen in Collaborative OSCAL. Der Betrieb ohne Git bleibt möglich.
+
+Außerdem stehen ein Systeminventar mit OSCAL Inventory Items, Risikobehandlung und Maßnahmenverfolgung über Plans of Action and Milestones (POA&M) zur Diskussion. Weitere Vorhaben sind wiederverwendbare, versionierte Nachweise, seitenübergreifende Explorer-Ansichten, gemeinsame Stammdaten für Beteiligte und Rollen, Katalogbearbeitung, Profile Resolution und genauere semantische Prüfungen. Umfang und Zeitplan sind offen.
 
 Für eine Beta müssen beide Voraussetzungen erfüllt sein.
 
@@ -110,6 +136,8 @@ Für eine Beta müssen beide Voraussetzungen erfüllt sein.
 ## Entwicklung und Mitarbeit
 
 Menschen steuern die Entwicklung und setzen dabei **in erheblichem Umfang KI-Werkzeuge** ein. Der Initiator und Maintainer hat Erfahrung in der Backend-Entwicklung mit Java und C, in Softwarearchitektur und Governance sowie weniger praktische Erfahrung mit Python. Er verantwortet Produktausrichtung, Architekturentscheidungen, Abnahmen und Releases. KI unterstützt bei Spezifikation, Implementierung und Reviews. Teile des generierten Codes warten noch auf eine unabhängige manuelle Prüfung.
+
+**Arbeitest du mit Trestle oder einem anderen OSCAL-Werkzeug?** Wir suchen ein fiktives oder bereinigtes Beispiel, bei dem ein Fachbereich heute von Hand ein technisches Prüfergebnis einer eigenen Anforderung zuordnet. Welche Dateien braucht ihr dafür und wie erkennt ihr den geprüften Systemstand?
 
 Besonders willkommen sind Python- und Sicherheitsreviews, reproduzierbare Beispiele für den Austausch von OSCAL-Dokumenten und Rückmeldungen aus der fachübergreifenden Praxis. Bitte fiktive oder bereinigte Beispiele verwenden und für jeden Commit mit `git commit -s` den DCO-Sign-off ergänzen.
 

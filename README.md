@@ -1,24 +1,36 @@
 # Collaborative OSCAL
 
-**Our goal is shared compliance data, independent assessments and verifiable decisions.**
+**Connecting Compliance as Code with human assessment**
 
-[Deutsch](README.de.md) · [Local demo](#local-demo) · [Architecture](docs/architecture/overview.md) · [Contributing](CONTRIBUTING.md)
+[Deutsch](README.de.md) · [Local demo](#local-demo) · [Architecture](docs/architecture/overview.md) · [Contributing](CONTRIBUTING.md) · [Roadmap](#roadmap-and-beta-criteria)
 
-Collaborative OSCAL is a self-hosted, open-source application for governance, risk and compliance teams. Document how a system implements a safeguard once, then let each team assess it against its own requirements. Teams work in the browser without having to edit JSON or use Git. [NIST OSCAL](https://pages.nist.gov/OSCAL/) is the native information model.
+Collaborative OSCAL is a self-hosted, open-source application for security, privacy, audit and governance teams. Teams assess the same published system description in a browser. Each team defines its own objectives and records its own findings. When the system changes, reviewers can still see which version they assessed.
+
+The application uses [Compliance Trestle](https://github.com/oscal-compass/compliance-trestle) to validate [OSCAL documents](https://pages.nist.gov/OSCAL/). Reviewers do not need to use Git or edit JSON.
 
 > **Alpha · Use fictional data only.** The project has not undergone an independent security audit. It is unsuitable for production, confidential data or authoritative compliance decisions. Teams can record separate findings today. Verification of individual assessor independence is still under development.
 
+## What does a passing check prove?
+
+In [OSCAL Compass Lab’s cncf-compliance repository](https://github.com/oscal-compass-lab/cncf-compliance), Privateer reported a passing check for Jaeger. It found a file named `GOVERNANCE.md`. A reviewer assessing least privilege still has a question. **Who actually has administrative access?**
+
+![Proposed Jaeger workflow. Reviewers link the Privateer result to a local requirement. Each finding retains the source revisions, mapping and rationale.](./assets/collaborative-oscal-sources.svg)
+
+**Our goal** is to let engineering teams keep their existing Trestle workflows. Reviewers should be able to link finished OSCAL documents from multiple sources to their own requirements and preserve the versions and mappings behind each decision.
+
+**Today**, we have [examined the Jaeger data outside the application](#how-this-fits-with-oscal-compass). The mapping illustrates a possible interpretation by a reviewer. Direct read-only Git access is planned for the showcase.
+
 ## One safeguard, three questions
 
-Suppose a system uses multi-factor authentication (MFA). Three teams can start from the same published System Security Plan (SSP) and reach different conclusions.
+Even without external sources, teams can examine the same published System Security Plan (SSP) from different perspectives. In this example, an automated check confirms that all administrators must use multi-factor authentication (MFA) at sign-in. Which other actions require a second factor?
 
-![Three teams independently assess the same documented multi-factor authentication setup.](./assets/collaborative-oscal-vision.svg)
+![Three teams assess the same documented multi-factor authentication setup.](./assets/collaborative-oscal-vision.svg)
 
 - **Information security** — Do all administrative accounts require MFA?
 - **Data protection** — Can anyone export personal data without a second factor?
 - **AI governance** — Must reviewers reauthenticate before approving a model release?
 
-Each team defines its own scope in an Assessment Plan (AP) and records its findings in Assessment Results (AR). An administrator login test can pass while the release approval workflow still allows a reviewer to bypass MFA. A finding applies to the objective that was tested.
+The sign-in check answers the first question. The other two require evidence about exports and release approvals. Each team defines its objectives in an Assessment Plan (AP) and records observations and findings in Assessment Results (AR).
 
 ## Local demo
 
@@ -80,7 +92,7 @@ Create or select **one to five Profiles** and choose a system in the read-only C
 - **Operational responsibilities** retain [stable assignment identities](docs/architecture/responsibility-assignments.md) and a record of removals. Personal assignments start pending, including self-assignments. These records stay in the application and are excluded from OSCAL exports.
 - **Participation history** is at the [journal schema stage](docs/architecture/participation-journal.md) (29.1c4a). The application does not yet record participation events. Systems that predate activation have a gap in their history. **Missing history cannot demonstrate independence.**
 
-The next step (29.1c4b) is to write events and allocate their order in one transaction, including concurrent changes to SSP membership and rollbacks. Mandatory capture, resource permissions, confirmation of assignments, assessment types, personal separation of duties and a multi-user demo follow in later packages.
+The next step within ADR 0029 (29.1c4b) is to write events and allocate their order in one transaction, including concurrent changes to SSP membership and rollbacks. Mandatory capture, resource permissions, confirmation of assignments, assessment types, personal separation of duties and a multi-user demo follow in later packages.
 
 ## Architecture
 
@@ -92,7 +104,13 @@ A published AP references a specific published SSP version. Published results re
 
 Python lets the project reuse [Compliance Trestle](https://github.com/oscal-compass/compliance-trestle) through an [adapter](docs/adr/0002-oscal-adapter-boundary.md). Validation combines Trestle models, applicable NIST JSON Schemas and application-level integrity checks. Semantic validation remains incomplete.
 
-The browser-based workflow complements [OSCAL Compass](https://oscal-compass.dev/) tools such as [Agile Authoring](https://github.com/oscal-compass/compliance-trestle-agile-authoring) for GitOps. PostgreSQL holds the operational records. Teams can exchange supported OSCAL documents as JSON. [Compliance to Policy](https://github.com/oscal-compass/compliance-to-policy) is not integrated.
+**Today**, the demo uses an unmodified GenAI catalog from [OSCAL Compass](https://oscal-compass.dev/). Teams can link requirements across catalog revisions with [control mappings](docs/control-mappings.md). A mapping describes a relationship. Reviewers decide whether the evidence supports their objective. The REST import requires exactly one result entry and a reference to the selected AP version. It creates a draft.
+
+**What we tested outside the application.** We compared published OSCAL documents for Jaeger across two revisions of [OSCAL Compass Lab · cncf-compliance](https://github.com/oscal-compass-lab/cncf-compliance). For control `CNSC-188`, Privateer reported a pass with medium confidence. The check found `GOVERNANCE.md`. Who actually holds which access rights remains an open question.
+
+**What we plan to demonstrate.** A reviewer links the technical control to a local least privilege requirement. She can see what the check establishes and record what evidence she still needs. After a refresh, she should still be able to retrieve the original mapping and the documents she relied on.
+
+The external Assessment Results we examined do not meet the existing REST import requirements. We plan to show them in a separate read-only view. Direct Git and [Compliance to Policy](https://github.com/oscal-compass/compliance-to-policy) integrations are not available today.
 
 See the [architecture overview](docs/architecture/overview.md), [domain model](docs/architecture/domain-model.md), [Architecture Decision Records](docs/adr/README.md), [aggregate concurrency ADR](docs/adr/0022-aggregate-optimistic-concurrency.md), [SSP ADR](docs/adr/0017-system-security-plans.md), [AP ADR](docs/adr/0019-assessment-plans.md) and [AR ADR](docs/adr/0020-assessment-results.md).
 
@@ -100,7 +118,15 @@ Schema-valid OSCAL documents do not by themselves establish regulatory complianc
 
 ## Roadmap and beta criteria
 
-Beyond ADR 0029, priorities under consideration include a system inventory using OSCAL Inventory Items, risk treatment and remediation tracking through Plans of Action and Milestones (POA&M). Other candidates include versioned evidence reuse, cross-page Explorer views, shared parties and roles, catalog authoring, Profile Resolution and richer semantic checks. Scope and timing remain open.
+These priorities describe the intended sequence. The dates are planning targets, not release commitments.
+
+1. **December 2026 · Participation history.** Complete the review of the participation journal schema (29.1c4a) and decide on acceptance.
+2. **January 2027 · Showcase for the OSCAL Compass community.** Trigger a live refresh from a public Git repository in the browser, read finished OSCAL documents and link the Jaeger example to a local requirement. Reviewers should be able to compare two pinned revisions even when the refresh finds no new changes. The source repository stays untouched.
+3. **After the showcase · Resume ADR 0029.** Record participation events and their order in one transaction (29.1c4b). Git metadata alone cannot establish personal participation or independence.
+
+**Longer term**, teams should be able to connect several external sources to their own OSCAL documents. Source teams retain authority over their documents. Reviewers own their mappings and judgments in Collaborative OSCAL. Standalone use without Git will remain available.
+
+Additional priorities under consideration include a system inventory using OSCAL Inventory Items, risk treatment and remediation tracking through Plans of Action and Milestones (POA&M). Other candidates include versioned evidence reuse, cross-page Explorer views, shared parties and roles, catalog authoring, Profile Resolution and richer semantic checks. Scope and timing remain open.
 
 Before a beta release, the project requires both of the following.
 
@@ -110,6 +136,8 @@ Before a beta release, the project requires both of the following.
 ## Development and contributions
 
 Development is **human-led and substantially AI-assisted**. The creator and maintainer brings experience in Java and C backend development, architecture and governance, with less hands-on experience in Python. The maintainer owns product direction, architectural decisions, acceptance and releases. AI tools assist with specifications, implementation and review. Some generated code still awaits independent manual review.
+
+**Do you use Trestle or another OSCAL tool?** We would like to hear about a case where a reviewer still has to match a technical result to a governance requirement by hand. Which files do you need, and how do you identify the system version that was tested?
 
 We especially welcome Python and security reviews, reproducible OSCAL interoperability cases and feedback from practitioners working across governance domains. Use fictional or sanitized examples. Sign off each commit with `git commit -s`.
 
