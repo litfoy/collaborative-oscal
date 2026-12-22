@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="734" viewBox="0 0 1440 734" role="img" aria-labelledby="title desc">
+<title id="title">What does a passing check prove?</title><desc id="desc">Reviewers link an optional read-only Trestle result to a local requirement. They assess the evidence and preserve the source versions, mapping and finding. The application also works without Git.</desc>
+<rect width="1440" height="734" fill="#f6f8fc"/>
+<g font-family="Inter, Arial, sans-serif" fill="#102343">
+<g transform="translate(52 25)" stroke-linejoin="round" stroke-width="4" fill="none"><path d="M0 26l22 11 22-11" stroke="#087ecf"/><path d="M0 17l22 11 22-11" stroke="#4159da"/><path d="M0 9L22 0l22 9-22 10Z" stroke="#7446c4"/></g>
+<text x="112" y="55" font-size="29" font-weight="700">Collaborative OSCAL</text>
+<text x="1386" y="53" text-anchor="end" font-size="18" font-weight="600" letter-spacing="3" fill="#526484">PRODUCT VISION</text>
+<text x="50" y="127" text-anchor="start" font-size="47" fill="#13294d" font-weight="700">What does a passing check prove?</text>
+<rect x="52" y="166" width="572" height="236" rx="18" fill="white" stroke="#d5dfee" stroke-width="2"/>
+<text x="84" y="217" text-anchor="start" font-size="32" fill="#344ec8" font-weight="700">Trestle workspace</text>
+<text x="84" y="258" text-anchor="start" font-size="25" fill="#465c7a" font-weight="400">Optional Git source · Read only</text>
+<path d="M84 283h508" stroke="#d5dfee" stroke-width="2"/>
+<text x="84" y="332" text-anchor="start" font-size="29" fill="#13294d" font-weight="700">Privateer check passed</text>
+<text x="84" y="371" text-anchor="start" font-size="26" fill="#13294d" font-weight="400">GOVERNANCE.md was found.</text>
+<rect x="816" y="166" width="572" height="236" rx="18" fill="white" stroke="#d5dfee" stroke-width="2"/>
+<text x="848" y="217" text-anchor="start" font-size="32" fill="#006e60" font-weight="700">Collaborative OSCAL</text>
+<text x="848" y="258" text-anchor="start" font-size="25" fill="#465c7a" font-weight="400">Local requirements · Works without Git</text>
+<path d="M848 283h508" stroke="#d5dfee" stroke-width="2"/>
+<text x="848" y="332" text-anchor="start" font-size="29" fill="#13294d" font-weight="700">Least privilege</text>
+<text x="848" y="371" text-anchor="start" font-size="26" fill="#13294d" font-weight="400">Who has administrative access?</text>
+<path d="M624 283H816M720 283V442" stroke="#6476ab" stroke-width="4"/><path d="M708 433h24l-12 15z" fill="#6476ab"/><circle cx="720" cy="283" r="44" fill="#e1e7ff"/><g transform="translate(720 283) rotate(-35)" fill="none" stroke="#344ec8" stroke-width="5"><rect x="-29" y="-10" width="23" height="20" rx="9"/><rect x="6" y="-10" width="23" height="20" rx="9"/><path d="M-14 0h28"/></g>
+<text x="720" y="220" text-anchor="middle" font-size="25" fill="#344ec8" font-weight="700">Mapping</text>
+<rect x="52" y="449" width="1336" height="149" rx="18" fill="#13294d" stroke="none" stroke-width="2"/>
+<text x="88" y="496" text-anchor="start" font-size="31" fill="white" font-weight="700">Security, privacy and audit teams review the evidence</text>
+<text x="88" y="554" text-anchor="start" font-size="31" fill="#bde3ff" font-weight="400">“The document exists. We still need to check the actual permissions.”</text>
+<rect x="52" y="622" width="1336" height="80" rx="18" fill="#e1e8fa" stroke="none" stroke-width="2"/>
+<g transform="translate(104 662)" fill="none" stroke="#344ec8" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M-20 -6a21 21 0 1 1 1 16M-21 -18v13h13M0 -12V0l10 5"/></g>
+<text x="149" y="672" text-anchor="start" font-size="28" fill="#13294d" font-weight="600">Each finding retains its source revisions, mapping and rationale.</text>
+</g></svg>
