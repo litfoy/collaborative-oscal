@@ -2,8 +2,10 @@
 
 Status: implemented for development and tests; **not activated** as an installation
 architecture (Compose still uses the transitional single credential). The actor-context
-foundation (29.1c1) exists but is not yet wired into production commands; no provenance
-journal, resource grants or personal SoD are implemented. ADR 0022 optimistic
+foundation (29.1c1) exists but is not yet wired into production commands. The
+participation journal schema and coverage foundation (29.1c4a) are implemented but
+not yet accepted. Operational participation capture is inactive; resource-specific
+grants and personal SoD are not implemented. ADR 0022 optimistic
 concurrency semantics are unchanged.
 
 Source of truth: `apps/api/app/persistence/command_boundary.py` (gate, boundary, retry),

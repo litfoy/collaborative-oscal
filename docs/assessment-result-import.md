@@ -103,7 +103,7 @@ curl -i \
       {
         "uuid": "1cc26d6c-412d-47db-adca-f8f4518130ef",
         "title": "Automated assessment result",
-        "description": "Automated MFA checks over privileged access controls.",
+        "description": "Automated checks of model-version traceability in production inference logs.",
         "reviewed-controls": {
           "control-selections": [
             {

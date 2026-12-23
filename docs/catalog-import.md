@@ -92,14 +92,14 @@ Both formats require UTF-8. No URLs or references are fetched.
 
 | Area | Supported behavior |
 |---|---|
-| compliance-trestle | `5.2.0` (dependency range `>=5.2,<5.3`) |
+| compliance-trestle | `5.2.1` (dependency range `>=5.2.1,<5.3`) |
 | Python | Trestle declares `>=3.11`; this repository targets Python 3.12–3.13 |
 | OSCAL versions accepted by Catalog import | `1.0.0`–`1.0.6`, `1.1.0`–`1.1.3`, `1.2.0`–`1.2.3` |
 | OSCAL versions accepted by Profile generation/export | `1.0.0`–`1.0.6`, `1.1.0`–`1.1.3`, `1.2.0`–`1.2.3` |
 | Default for newly authored compatible Profiles | `1.2.1` |
 | OSCAL documents | Catalog JSON model only |
 | Input formats | JSON and YAML; optional safe first-character auto-detection |
-| Imported Catalog validation | compliance-trestle 5.2.0 models for 1.1.3, 1.2.0, and 1.2.1; bundled official NIST JSON Schema Draft 7 for the other supported versions |
+| Imported Catalog validation | compliance-trestle 5.2.1 models for 1.1.3, 1.2.0, and 1.2.1; bundled official NIST JSON Schema Draft 7 for the other supported versions |
 | Authored Profile validation | Trestle model serialization followed by the official NIST 1.2.1 JSON Schema by default; existing supported compatibility paths remain available |
 | Additional Catalog checks | Existing group/control projection and duplicate control-ID rejection |
 
@@ -176,7 +176,7 @@ those constraints rather than silently substituting another schema.
 ### Parsing and dependency boundary
 
 The importer validates OSCAL 1.1.3, 1.2.0, and 1.2.1 Catalogs with compliance-trestle
-5.2.0's generated 1.2.1 model. OSCAL 1.0.0–1.0.6, 1.1.0–1.1.2, 1.2.2,
+5.2.1's generated 1.2.1 model. OSCAL 1.0.0–1.0.6, 1.1.0–1.1.2, 1.2.2,
 and 1.2.3 Catalogs use their corresponding official NIST schemas. Existing Profile
 validation uses the same compatibility split. Newly authored compatible Profiles
 default to 1.2.1: Trestle validates and serializes the structured document, then

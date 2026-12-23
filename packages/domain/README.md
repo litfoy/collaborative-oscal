@@ -7,8 +7,8 @@ FastAPI, SQLAlchemy, and OSCAL serialization models. The `packages/domain` direc
 is documentation for a future separately packaged library, not an installed Python
 package.
 
-Current internal entities are Tenant, Organization, Catalog, and CatalogRevision,
+Current internal entities include Tenant, Organization, Catalog, and CatalogRevision,
 with domain-level organization hierarchy validation. Persistence and query
-projections are in separate API modules. No tenant-scoped REST endpoints,
-authentication, full catalog workflows, profiles, mappings, risks, assessments,
-evidence, automation, or AI governance are implemented.
+projections are in separate API modules. Authenticated tenant-scoped REST endpoints
+include Catalogs, Profiles, Control Mappings, Assessment Plans and Assessment Results.
+Catalog editing, dedicated risk workflows and managed evidence storage are not implemented.

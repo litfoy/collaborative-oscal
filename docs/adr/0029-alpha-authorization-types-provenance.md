@@ -741,3 +741,34 @@ attestation, ungated identity resolution, AP publisher in the frozen set, packag
 wording). Revision 4 is **Approved** by explicit PO acceptance. Implementation is authorized package by package;
 each milestone requires explicit PO/architect review before the next begins.
 
+## Proposed amendment — 2026-12-23 — external reliance
+
+Pending human approval; Approved revision 4 above remains in force. These are
+interoperability decisions 7, 9, 11 and 12, not changes to revision 4's D1–D12.
+
+- **§§1, 3, 8:** Independently authorize source registration/configuration/retirement
+  and acquisition/refresh. Neither implies the other. Require explicit role review
+  before implementation; no automatic network rights via enum expansion, tenant
+  administration or library permissions. Apply [0030](0030-external-oscal-sources.md)
+  source checks in addition to existing operation authority on direct and derived
+  paths. Revocation restricts access, not historical preservation.
+- **§§6–9, 13:** Effective external evidence association, replacement and removal
+  are native AR assessment edits, including context-only and reverted changes,
+  not implementation activity. Keep supporting writes inside the same gated AR
+  command, actor, tenant, token and rollback boundary. No independent writer or
+  parallel journal. Inventory all new writers, protected relations and business
+  fields for coordinated privileges, guards, mandatory capture and classification;
+  test coverage gaps, cut-off and frozen actor sets under the existing packages.
+- **§§7, 9–10 and acceptance criterion 11:** For AR reuse only, a digest hit means
+  the [0020](0020-assessment-results.md) compound publication identity. Keep the
+  normalized and full stored-document hashes distinct. Recheck authorization,
+  concurrency and applicable current participation/SoD before every reuse,
+  including A→B→A. Preserve the original version, publisher where recorded,
+  context and determination. No additional event, actor or token increment.
+  Under capture, only a new version insert produces its one publication event.
+- **§§4–6, 11, 13:** Pre-activation showcase work is legacy unclassified and
+  non-independent. No independent external reliance, change to import exclusions,
+  retrospective coverage or substitution for personal verification. Preserve
+  [TB-ADR29-12](../../TECHNICAL_DEBT.md), all package boundaries and activation
+  gates. This amendment accepts no milestone and enables no writer or capture.
+

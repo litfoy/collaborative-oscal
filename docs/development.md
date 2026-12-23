@@ -11,14 +11,15 @@ and a revision-pinned Control Implementation Register. The API provides OIDC
 bearer-token authentication, internal identities, tenant memberships, and
 tenant-scoped RBAC. Profiles select controls from exact catalog revisions; full
 Profile resolution is not implemented. Register status is self-reported, not an
-assessment. Catalog editing, assessment workflows, and evidence file storage
+assessment. Assessment Plan and Assessment Results workflows are implemented.
+Catalog editing and evidence file storage
 are not implemented. See [Catalog Explorer](architecture/catalog-explorer.md)
 for setup and [ADR 0009](adr/0009-revision-safe-control-implementations.md) for
 register behavior and limitations.
 
 ## Architecture at a glance
 
-The initial deployment is a modular monolith: a Next.js web app calls a FastAPI API, with PostgreSQL persistence behind tenant-scoped application services and repositories. OSCAL JSON documents are authoritative revision snapshots, while relational group/control indexes are rebuildable projections. HTTP controllers, domain rules, OSCAL handling, and optional IBM compliance-trestle integration stay at separate boundaries. A worker is reserved for future background jobs; there is no worker process or queue yet.
+The initial deployment is a modular monolith: a Next.js web app calls a FastAPI API, with PostgreSQL persistence behind tenant-scoped application services and repositories. OSCAL JSON documents are authoritative revision snapshots, while relational group/control indexes are rebuildable projections. HTTP controllers, domain rules, OSCAL handling, and required IBM compliance-trestle integration stay at separate boundaries. A worker is reserved for future background jobs; there is no worker process or queue yet.
 
 See [System architecture](architecture/overview.md) for module boundaries and [Identity and access](architecture/identity-and-access.md) for OIDC configuration, tenant authorization, Keycloak development setup, and trusted membership bootstrap. [Architecture Decision Records](adr/) capture the initial choices and the questions that remain open.
 
@@ -71,7 +72,7 @@ silently generating an incompatible password.
 - Node.js 22.13+ and npm 10
 - Docker Compose v2
 
-The application pins compatible dependency ranges in `apps/api/pyproject.toml` and `apps/web/package.json`; `apps/api/uv.lock` and `package-lock.json` capture resolved versions. The current stack targets FastAPI 0.162, Pydantic 2.14, Next.js 16.4, React 19.3, TypeScript 5.9, ESLint 10, and PostgreSQL 17.11. See each manifest and lockfile for the exact patch versions.
+The application pins compatible dependency ranges in `apps/api/pyproject.toml` and `apps/web/package.json`; `apps/api/uv.lock` and `package-lock.json` capture resolved versions. The current stack targets FastAPI 0.163.2, Pydantic 2.14, Next.js 16.4, React 19.3, TypeScript 5.9, ESLint 10, and PostgreSQL 17.11. See each manifest and lockfile for the exact patch versions.
 
 ## Local development
 
@@ -325,12 +326,9 @@ schema-only fallback was introduced.
 apps/
   api/                 FastAPI application and API tests
   web/                 Next.js application
-  worker/              Reserved; background processing is not implemented
 packages/
   domain/              Domain boundary documentation
   oscal/               Installable OSCAL document/projection boundary
-  collaboration/       Collaboration boundary
-  automation/          Automation boundary
   authorization/       Tenant-aware authorization boundary
 infrastructure/docker/ Local PostgreSQL Compose configuration
 docs/architecture/     System architecture and operating principles
@@ -340,6 +338,6 @@ tests/                 Reserved for future cross-module integration tests
 ```
 
 Remaining package boundary documents describe future ownership and are not implemented
-product features. The OSCAL package currently contains only digest and projection
-helpers. See [Copilot repository instructions](../.github/copilot-instructions.md) for
+product features. The OSCAL package handles parsing, validation, authoring,
+serialization, digests and projections. See [Copilot repository instructions](../.github/copilot-instructions.md) for
 coding and architecture conventions.
