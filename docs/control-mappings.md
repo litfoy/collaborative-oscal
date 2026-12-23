@@ -11,7 +11,7 @@ that a requirement has been implemented or fulfilled.
 Exports use the official OSCAL `mapping-collection` root model and new collections
 default to OSCAL 1.2.1. Mapping collections support OSCAL 1.2.0 through 1.2.3;
 OSCAL 1.1.3 is not a Mapping Model version. Newly authored 1.2.1 collections use
-Compliance Trestle 5.2.0's generated Mapping model for construction and
+Compliance Trestle 5.2.1's generated Mapping model for construction and
 serialization, followed by independent validation against the official NIST
 1.2.1 schema and existing application relationship/revision checks. Existing
 1.2.0/1.2.1 documents retain Trestle validation; 1.2.2 and 1.2.3 use the official

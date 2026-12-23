@@ -61,7 +61,7 @@ tokens, and FastAPI must keep verifying access tokens independently (ADR 0006).
 - Browsing uses the relational group/control projections. Hierarchy is loaded
   lazily one level at a time (`/outline`). Full OSCAL documents are returned only
   by the explicit immutable-revision export endpoint; control detail is otherwise
-  extracted from revision JSONB (via `packages/oscal/control_view.py`) without
+  extracted from revision JSONB (via `packages/oscal/src/collaborative_oscal_oscal/control_view.py`) without
   mutation. Free-text OSCAL content is returned as inert strings; the UI renders
   it as text and only allows `http`, `https` and `mailto` links.
 - The stable control reference for future Profile Composition is

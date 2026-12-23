@@ -4,14 +4,14 @@
 
 The initial system is a self-hostable modular monolith with a Next.js/React/TypeScript browser application, a Python/FastAPI/Pydantic API, and PostgreSQL. The API exposes public health, protected identity and tenant endpoints, read-only tenant-scoped Catalog Explorer endpoints, basic tenant-scoped Profile authoring, and a control implementation register. It does not connect to the database during health checks or startup. A future worker belongs in the same deployment boundary until workload and operational evidence justify separation.
 
-Catalog and Profile APIs and basic implementation tracking are user-facing, but broader GRC functionality is not implemented. Catalog import remains an internal application service; catalog editing, Profile resolution, control mapping, workflow, evidence file management, assessments, and continuous compliance are future work. See [ADR 0009](../adr/0009-revision-safe-control-implementations.md).
+Catalog import is available through the browser, API and CLI. User-facing workflows include Control Mappings, Systems, SSPs, Assessment Plans and Assessment Results. Catalog editing, general Profile resolution, managed evidence storage, dedicated risk and POA&M workflows, continuous compliance orchestration and external Git integration remain deferred. See [ADR 0009](../adr/0009-revision-safe-control-implementations.md).
 
 ## Module boundaries
 
 | Boundary | Ownership and responsibility | Current state |
 |---|---|---|
-| `apps/web` | User interface and browser-side API client | Minimal health page |
-| `apps/api/app` | HTTP routing, OIDC token verification, configuration, application services, and persistence wiring | Public health, protected identity endpoint, and internal GRC foundation |
+| `apps/web` | User interface and browser-side API client | Authenticated browser application with a Next.js Backend-for-Frontend |
+| `apps/api/app` | HTTP routing, OIDC token verification, configuration, application services, and persistence wiring | Public health, protected identity and tenant endpoints, and tenant-scoped GRC workflows |
 | `apps/api/app/domain` | Tenant, organization, catalog/revision, and Profile entities and domain invariants | Initial entities and repository interfaces |
 | `apps/api/app/persistence` | PostgreSQL mappings, transactions, and tenant-scoped repositories | SQLAlchemy and Alembic foundation |
 | `packages/domain` | Future cross-application domain package boundary | No separately packaged domain library |
@@ -39,7 +39,7 @@ Tenant identity must be derived from a verified OIDC access token and an active 
 
 ## Authentication and authorization
 
-OIDC access-token verification, provider-neutral application identities, database-backed tenant memberships, tenant-scoped RBAC, and reusable FastAPI dependencies are implemented. Keycloak is the optional local reference provider; no Keycloak dependency appears in domain or application code. The identity endpoint `/api/v1/me` does not require tenant membership; Catalog routes require `catalog:read` and Profile writes require `catalog:write`. See [Identity and access](identity-and-access.md) for the token profile, configuration, authorization boundary, local provider setup, bootstrap operation, and limitations. Production deployments still need operational secrets, TLS, log retention, and provider-specific profile review.
+OIDC access-token verification, provider-neutral application identities, database-backed tenant memberships, tenant-scoped RBAC, and reusable FastAPI dependencies are implemented. Keycloak is the optional local reference provider; no Keycloak dependency appears in domain or application code. The identity endpoint `/api/v1/me` does not require tenant membership; Catalog reads require `catalog:read`, Catalog imports require `catalog:import` and Profile writes require `catalog:write`. See [Identity and access](identity-and-access.md) for the token profile, configuration, authorization boundary, local provider setup, bootstrap operation, and limitations. Production deployments still need operational secrets, TLS, log retention, and provider-specific profile review.
 
 ## Local development
 

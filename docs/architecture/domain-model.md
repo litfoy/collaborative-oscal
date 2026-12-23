@@ -4,8 +4,8 @@ The API has domain models under `apps/api/app/domain`, application services unde
 `apps/api/app/application`, PostgreSQL records and tenant-scoped repositories under
 `apps/api/app/persistence`, and OSCAL document helpers under `packages/oscal`. These
 are logical modules in the existing modular monolith, not deployable services.
-Tenant-scoped Catalog and basic Profile endpoints are exposed; broader GRC workflows
-are not implemented.
+Tenant-scoped endpoints include Catalogs, Profiles, Control Mappings, Assessment
+Plans and Assessment Results.
 
 ## Entities and ownership
 
@@ -31,9 +31,10 @@ are not implemented.
   tied to the exact revision. They retain source order, structural paths, hierarchy,
   optional OSCAL group identifiers, and OSCAL control identifiers. OSCAL IDs are
   not application primary keys and may recur in other catalogs and revisions.
-- A **Profile** belongs to one tenant and references an exact catalog revision.
-  Its separate OSCAL JSONB document contains `imports` and `include-controls`
-  selections by OSCAL control ID; the source catalog is neither copied nor changed.
+- A **Profile** belongs to one tenant and has one or more ordered active imports.
+  Each **ProfileImport** pins an exact catalog revision. The Profile's OSCAL JSONB
+  document stores `include-controls` selections by OSCAL control ID per import;
+  source catalogs are neither copied nor changed.
 - A **ControlImplementation** has an independent UUID, tenant or organization
   scope, an optional originating Profile, and a pinned catalog/revision/control
   reference. Its editable status, description, evidence references, and
@@ -53,7 +54,8 @@ erDiagram
     CATALOG_REVISIONS ||--o{ CATALOG_CONTROL_INDEXES : projects
     CATALOG_CONTROL_INDEXES o|--o{ CATALOG_CONTROL_INDEXES : enhances
     CATALOG_GROUP_INDEXES o|--o{ CATALOG_CONTROL_INDEXES : contains
-    CATALOG_REVISIONS ||--o{ PROFILES : referenced_by
+    PROFILES ||--|{ PROFILE_IMPORTS : has
+    CATALOG_REVISIONS ||--o{ PROFILE_IMPORTS : referenced_by
 
     TENANTS {
         uuid id PK
@@ -124,11 +126,18 @@ erDiagram
     }
     PROFILES {
         uuid id PK
-        uuid tenant_id FK
-        uuid catalog_id FK
-        uuid revision_id FK
+        uuid tenant_id
         string title
         jsonb document
+    }
+    PROFILE_IMPORTS {
+        uuid id PK
+        uuid tenant_id FK
+        uuid profile_id FK
+        uuid catalog_id FK
+        uuid revision_id FK
+        int position
+        boolean active
     }
 ```
 
@@ -173,11 +182,11 @@ exhaustive NIST Metaschema semantic coverage. See
 [Catalog import](../catalog-import.md) for details.
 
 Basic Profile creation, editing, and OSCAL JSON export are implemented. Profiles
-retain a stable reference to the source catalog revision and select controls using
+retain stable references to the imported catalog revisions and select controls using
 their OSCAL IDs. Profile resolution and catalog composition are not implemented.
 The implementation register preserves its original source reference when a Profile
 selection changes or a new revision arrives. Future domains are documented but not implemented: **Control
-Risks**, **Assessments**, **Evidence**, **Collaboration**,
+Risks**, **Managed Evidence**, **Collaboration**,
 **Workflows**, **Automation**, and **AI Governance** will each own their own domain
 rules and tenant-scoped persistence. They should reference stable catalog/revision
 and control-index identities as appropriate, not copy or flatten OSCAL documents.
@@ -198,14 +207,14 @@ Planned integration seams:
   generated models for compatible authored documents and retain independent
   official-schema validation. Other supported versions use their corresponding
   compatibility paths.
-- **OSCAL Profile resolution and Control Mapping:** future independent application
-  services that consume immutable catalog revisions and retain their own source/output
+- **OSCAL Profile resolution:** a future independent application
+  service that consumes immutable catalog revisions and retains its own source/output
   artifacts.
 - **Git synchronization:** a future catalog-domain adapter that can compare source
   revisions and provenance; no remote fetching or Git operations exist now.
 - **Automation:** a future modular-monolith application boundary that can react to
   explicit domain operations; no event bus, queue, or execution engine is introduced.
-- **Assessment and evidence management:** future tenant-owned domains that may link
+- **Evidence management:** a future tenant-owned domain that may link
   to catalog revision/control identities and later add separately governed evidence
   storage.
 

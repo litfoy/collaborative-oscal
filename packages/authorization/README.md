@@ -7,8 +7,10 @@ future extraction; it is not a separate service or installed package.
 
 The API verifies provider-neutral OIDC access tokens, maps exact issuer/subject pairs
 to internal identities, and resolves active tenant membership and explicit
-tenant-scoped permissions from PostgreSQL. Only `GET /api/v1/me` is exposed. There
-are no catalog/GRC routes, user-management UI, or machine identities.
+tenant-scoped permissions from PostgreSQL. The API exposes `GET /api/v1/me`,
+tenant listing and tenant-scoped Catalog and GRC routes. Resource-specific grants,
+personal separation of duties, a user-management UI and machine authentication
+are not implemented. Operational participation capture is inactive.
 
 See [Identity and access architecture](../../docs/architecture/identity-and-access.md)
 for configuration, the trusted tenant-context boundary, and local Keycloak setup.
