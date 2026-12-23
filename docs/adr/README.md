@@ -32,3 +32,9 @@ prioritize the full January 2027 showcase under pre-activation restrictions,
 then resume 29.1c4b unchanged. Review the publication design (WP-S7) during
 WP-S0 before implementing sources or evidence. This sequence changes no scope,
 acceptance or activation status and is not implementation authorization.
+## Proposals under review
+
+These drafts have no assigned ADR numbers. They do not change accepted decisions or authorize implementation.
+
+1. [Read-only use of external OSCAL documents](proposals/external-oscal.md)
+2. [Relational control mappings and historical assessment context](proposals/control-mappings.md)
