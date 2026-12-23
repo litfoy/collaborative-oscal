@@ -13,7 +13,7 @@
 - For application-authored OSCAL documents, reuse maintained Compliance Trestle-generated models wherever
   version-compatible. Retain domain-to-OSCAL mapping, independent validation against the official version-specific NIST
   JSON Schema, and application-level integrity checks. Preserve imported normative documents and immutable historical
-  snapshots without Trestle reserialization. Future Assessment Plans, Assessment Results, and POA&M implementations must
+  snapshots without Trestle reserialization. Assessment Plans, Assessment Results, and future POA&M implementations must
   follow this convention from the beginning wherever supported.
 - Keep tenant identity explicit in authorization and data access designs. Never rely on client-provided tenant IDs
   without an authorization check.
