@@ -66,3 +66,19 @@ references for subjects, statements, objectives, and exported OSCAL documents.
 - Risk management workflows.
 - POA&M authoring.
 
+## Proposed amendment — 2026-12-23 — contextual AR publication
+
+Pending human approval; the Accepted decision above remains in force.
+Refinement of **Decision** (substantive-content deduplication), interoperability
+decisions 3 and 9; see [ADR 0032](0032-external-assessment-results.md).
+
+Within tenant and AR aggregate, reuse requires both the existing normalized
+native digest and the external context key. Use an explicit disjoint no-context
+value for all context-free versions, including existing ones; otherwise bind a
+versioned deterministic digest of the protected reliance facts. Freeze exactly
+one complete immutable context and its protected dependencies atomically with
+each contextual AR version. An unseen combination creates a new version even
+if only context changed. An authorized return to a prior combination reuses the
+original publication unchanged. No historical JSON rewrite, retroactive context,
+new assessment lifecycle, SSP/AP identity change or relaxation of native import.
+

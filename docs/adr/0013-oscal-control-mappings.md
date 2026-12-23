@@ -55,3 +55,30 @@ initial implementation.
 
 See [OSCAL Control Mappings](../control-mappings.md) for supported versions,
 relationship semantics, schema provenance, endpoints, and testing details.
+
+## Proposed amendment — 2026-12-23 — historical reliance
+
+Pending human approval; the Accepted decision above remains in force.
+Exception to **Consequences** (deletion and history), interoperability decisions
+1, 2, 10 and 14; see [ADR 0031](0031-cross-source-context.md).
+
+Keep one authoritative live OSCAL Mapping Collection, not general edit history.
+Block deletion of actively cited collections, mappings and entries, including
+implicit removal by replacement. Capture the complete unmodified collection at
+explicit working citation, protect it while referenced and promote that same
+copy to immutable protection atomically at publication. Protect every referenced
+Catalog revision, including unrelated pairs, with required occurrences, provenance,
+bindings and dependency closure, not unrelated projects or results at that source.
+Only explicitly selected mapping and entry UUIDs, direction, source and target
+sets, rationale, justification, revision bindings and actual reliance occurrences
+define assessment reliance. Preservation does not imply assessment of siblings.
+
+Require review of selected or governing semantic changes, even if reverted,
+not unrelated edits or incidental regeneration. Never substitute a newer copy;
+explicit adoption of a different copy changes the external context key.
+Require current authorization for all represented sources and protected
+dependencies on complete reads and exports. After revocation retain protected
+data but deny inseparable representations and indirect disclosure. Never redact
+originals. Defer independently authorized partial views to a future decision.
+After working references are released, live deletion releases only live protection;
+neither edits nor deletion change historical copies or grant access to them.
