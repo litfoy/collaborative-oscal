@@ -22,8 +22,8 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.persistence import repository_models as repository_models
 from app.persistence.base import Base as Base
+from app.persistence.git_repositories import repository_models as repository_models
 
 
 class TenantRecord(Base):

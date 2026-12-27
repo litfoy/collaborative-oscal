@@ -256,7 +256,7 @@ def test_every_rest_mutation_runs_through_the_command_boundary() -> None:
     }
     repository_module = "app.api.technical_repository_routes"
     repository_service = importlib.import_module(
-        "app.application.technical_repository_service"
+        "app.application.git_repositories.technical_repository_service"
     ).TechnicalRepositoryService
     for route in mutating:
         source = inspect.getsource(route.endpoint)

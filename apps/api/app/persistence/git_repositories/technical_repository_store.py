@@ -8,8 +8,8 @@ from sqlalchemy import ColumnElement, Select, String, func, select, type_coerce
 from sqlalchemy.orm import Session
 
 from app.application.repository_contracts import CatalogOccurrence, RepositoryError
-from app.application.repository_validator import manifest_digest
-from app.persistence.repository_models import (
+from app.domain.git_repositories.repository_revision import manifest_digest
+from app.persistence.git_repositories.repository_models import (
     TechnicalCatalogRecord,
     TechnicalSnapshotRecord,
     TechnicalSourceRecord,
@@ -92,7 +92,9 @@ class TechnicalRepositoryStore:
                 raise unavailable() from None
             if (occurrence.path, occurrence.byte_length, occurrence.raw_sha256) != (
                 record.path, record.byte_length, record.raw_sha256
-            ) or actual_digest != record.raw_sha256:
+            ) or (record.storage_kind == "legacy" and actual_digest != record.raw_sha256) or (
+                record.storage_kind != snapshot.content_storage
+            ):
                 raise unavailable()
             entries.append((record.path, record.byte_length, record.raw_sha256))
             occurrences.append(occurrence)
@@ -112,6 +114,11 @@ class TechnicalRepositoryStore:
             + ROW_OVERHEAD * (TechnicalSnapshotRecord.catalog_count + 1)
         ), 0)).where(TechnicalSnapshotRecord.tenant_id == self.tenant_id))
         return int(result or 0)
+
+
+
+
+
 
 
 

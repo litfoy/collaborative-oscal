@@ -3,27 +3,17 @@
 
 import os
 import stat
-from abc import ABC, abstractmethod
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import UUID
 
 from collaborative_oscal_oscal.repository_catalogs import governance_layout, is_governance_workspace
 
-from app.application.git_adapter import AcquisitionError, GitAdapter
+from app.application.git_repositories.git_repository_service import GitRepositoryService
 from app.application.repository_contracts import RepositoryError
-from app.application.repository_validator import ValidatorService
+from app.application.validation.validator_service import ValidatorService
 from app.config import get_settings
-
-
-class GitRepositoryService(ABC):
-    def __init__(self, git: GitAdapter, validator: ValidatorService) -> None:
-        self._git = git
-        self._validator = validator
-
-    @property
-    @abstractmethod
-    def kind(self) -> str: ...
+from app.infrastructure.git.git_adapter import AcquisitionError, GitAdapter
 
 
 class GovernanceRepositoryService(GitRepositoryService):
@@ -86,7 +76,12 @@ def _private_dir(path: Path) -> bool:
 def create_governance_repository_service() -> GovernanceRepositoryService:
     """Explicit internal bootstrap factory; never called by source configuration or browsing."""
     return GovernanceRepositoryService(
-        GitAdapter(), ValidatorService(), get_settings().governance_repository_root,
+        GitAdapter(), ValidatorService(), get_settings().repository_root,
     )
+
+
+
+
+
 
 

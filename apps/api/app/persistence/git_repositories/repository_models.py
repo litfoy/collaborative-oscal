@@ -69,6 +69,8 @@ class TechnicalSnapshotRecord(Base):
         CheckConstraint(
             "total_bytes >= 0 AND catalog_count >= 0", name="ck_technical_snapshot_size"
         ),
+        CheckConstraint("content_storage IN ('legacy', 'git')",
+                        name="ck_technical_snapshot_storage"),
     )
 
     tenant_id: Mapped[UUID] = mapped_column(primary_key=True)
@@ -76,6 +78,7 @@ class TechnicalSnapshotRecord(Base):
     id: Mapped[UUID] = mapped_column(primary_key=True)
     commit: Mapped[str] = mapped_column(String(64))
     object_format: Mapped[str] = mapped_column(String(8))
+    content_storage: Mapped[str] = mapped_column(String(8), server_default="legacy")
     ref: Mapped[str] = mapped_column(String(192))
     roots: Mapped[list[str]] = mapped_column(JSONB)
     roots_sha256: Mapped[str] = mapped_column(String(64))
@@ -97,7 +100,9 @@ class TechnicalCatalogRecord(Base):
             name="fk_technical_catalog_snapshot", ondelete="RESTRICT",
         ),
         CheckConstraint(
-            "byte_length > 0 AND byte_length = octet_length(content)",
+            "byte_length > 0 AND ((storage_kind = 'legacy' AND content IS NOT NULL "
+            "AND byte_length = octet_length(content)) OR "
+            "(storage_kind = 'git' AND content IS NULL))",
             name="ck_technical_catalog_size",
         ),
     )
@@ -108,10 +113,14 @@ class TechnicalCatalogRecord(Base):
     path: Mapped[str] = mapped_column(String(512), primary_key=True)
     byte_length: Mapped[int]
     raw_sha256: Mapped[str] = mapped_column(String(64))
-    content: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
+    storage_kind: Mapped[str] = mapped_column(String(8), server_default="legacy")
+    content: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
     # This projection is not queried by key. JSON preserves source strings such as \u0000,
     # which PostgreSQL JSONB cannot represent. Original document authority remains the bytes.
     occurrence: Mapped[dict[str, Any]] = mapped_column(JSON)
+
+
+
 
 
 

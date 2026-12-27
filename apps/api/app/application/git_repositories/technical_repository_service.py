@@ -1,40 +1,40 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Collaborative OSCAL Authors.
 
+import hashlib
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import Path
 from threading import BoundedSemaphore
 from time import monotonic
 from uuid import UUID, uuid4
 
 from sqlalchemy import text
-from sqlalchemy.orm import Session, undefer
+from sqlalchemy.orm import Session
 
-from app.application.git_adapter import AcquisitionError, GitAdapter
-from app.application.git_repositories import GitRepositoryService
+from app.application.git_repositories.git_repository_service import GitRepositoryService
+from app.application.git_repositories.repository_policy import RepositoryPolicy, within
+from app.application.git_repositories.repository_sync_service import RepositorySyncService
 from app.application.repository_contracts import (
     CatalogOccurrence,
-    RegisterSource,
     RepositoryCatalogs,
     RepositoryError,
     SourceSummary,
     SyncAttempt,
     SyncStatus,
-    UpdateSource,
     VisiblePin,
 )
-from app.application.repository_policy import RepositoryPolicy, within
-from app.application.repository_validator import (
-    CandidateRejected,
+from app.application.validation.validator_service import (
     ValidatedCatalog,
     ValidatorService,
-    diagnostic,
-    manifest_digest,
-    roots_digest,
 )
+from app.domain.git_repositories.repository import SourceChange, SourceRegistration
+from app.domain.git_repositories.repository_revision import manifest_digest, roots_digest
 from app.domain.identity.models import Permission
+from app.infrastructure.git.git_adapter import AcquisitionError, GitAdapter
+from app.infrastructure.git.git_workspace import GitWorkspace
 from app.persistence.actor_context import ActorContext
 from app.persistence.command_boundary import (
     CommandAuthorizationDenied,
@@ -43,12 +43,12 @@ from app.persistence.command_boundary import (
     run_command,
     snapshot_read_transaction,
 )
-from app.persistence.repository_models import (
+from app.persistence.git_repositories.repository_models import (
     TechnicalCatalogRecord,
     TechnicalSnapshotRecord,
     TechnicalSourceRecord,
 )
-from app.persistence.technical_repositories import (
+from app.persistence.git_repositories.technical_repository_store import (
     ROW_OVERHEAD,
     TechnicalRepositoryStore,
     unavailable,
@@ -83,12 +83,14 @@ class TechnicalRepositoryService(GitRepositoryService):
     def __init__(
         self, git: GitAdapter, validator: ValidatorService, policy: RepositoryPolicy | None,
         sessions: Callable[[], Session], command_limits: CommandLimits, authorize: Authorize,
+        root: Path | None = None,
     ) -> None:
         super().__init__(git, validator)
         self._policy = policy
         self._sessions = sessions
         self._command_limits = command_limits
         self._authorize = authorize
+        self._workspace = GitWorkspace(root)
         self._acquisition_slots = BoundedSemaphore(policy.limits.concurrent if policy else 1)
 
     def _check_actor(
@@ -145,7 +147,7 @@ class TechnicalRepositoryService(GitRepositoryService):
         self._require_scope(store.tenant_id, source.locator, tuple(source.roots))
         return source
 
-    def register(self, actor: RepositoryActor, request: RegisterSource) -> SourceSummary:
+    def register(self, actor: RepositoryActor, request: SourceRegistration) -> SourceSummary:
         def apply(store: TechnicalRepositoryStore) -> SourceSummary:
             self._require_scope(store.tenant_id, request.locator, request.roots)
             assert self._policy is not None
@@ -181,7 +183,7 @@ class TechnicalRepositoryService(GitRepositoryService):
             )
 
     def update(
-        self, actor: RepositoryActor, source_id: UUID, request: UpdateSource,
+        self, actor: RepositoryActor, source_id: UUID, request: SourceChange,
     ) -> SourceSummary:
         def apply(store: TechnicalRepositoryStore) -> SourceSummary:
             source = self._source(store, source_id)
@@ -234,6 +236,19 @@ class TechnicalRepositoryService(GitRepositoryService):
         if source.activated_at is None:
             raise unavailable()
         inventory = store.inventory(source, snapshot)
+        if snapshot.content_storage == "git":
+            try:
+                with self._workspace.locked(store.tenant_id, source.id, source.locator,
+                                             create=False) as repository:
+                    self._git.verify_pin(repository, snapshot.commit)
+                    for occurrence in inventory:
+                        content = self._git.original(repository, snapshot.commit,
+                                                     occurrence.path, occurrence.byte_length)
+                        if (len(content) != occurrence.byte_length or
+                            hashlib.sha256(content).hexdigest() != occurrence.raw_sha256):
+                            raise unavailable()
+            except AcquisitionError:
+                raise unavailable() from None
         return VisiblePin(
             generation=source.generation, commit=snapshot.commit,
             object_format=snapshot.object_format,
@@ -262,6 +277,7 @@ class TechnicalRepositoryService(GitRepositoryService):
             return RepositoryCatalogs(source_id=source.id, visible=visible, occurrences=inventory)
 
     def original(self, actor: RepositoryActor, source_id: UUID, commit: str, path: str) -> bytes:
+        binding: tuple[str, int, str, str] | None = None
         with self._read(actor, _READ) as store:
             source = self._read_source(store, source_id)
             visible, inventory = self._visible(store, source)
@@ -274,58 +290,31 @@ class TechnicalRepositoryService(GitRepositoryService):
                 )
                 if record is None:
                     raise unavailable()
-                return record.content
-            raise RepositoryError(404, "REPOSITORY_CATALOG_NOT_FOUND", "Current Catalog not found.")
+                if record.storage_kind == "legacy":
+                    if record.content is None:
+                        raise unavailable()
+                    return record.content
+                binding = (source.locator, record.byte_length, record.raw_sha256, visible.commit)
+            else:
+                raise RepositoryError(
+                    404, "REPOSITORY_CATALOG_NOT_FOUND", "Current Catalog not found.",
+                )
+        assert binding is not None
+        locator, length, digest, pinned_commit = binding
+        try:
+            with self._workspace.locked(actor.tenant_id, source_id, locator, create=False) as repo:
+                content = self._git.original(repo, pinned_commit, path, length)
+            if len(content) != length or hashlib.sha256(content).hexdigest() != digest:
+                raise unavailable()
+            return content
+        except AcquisitionError:
+            raise unavailable() from None
 
     def synchronize(
         self, actor: RepositoryActor, source_id: UUID, *,
         cancelled: Callable[[], bool] = lambda: False,
     ) -> None:
-        start = self._start(actor, source_id)
-        if not self._git.acquisition_available or self._policy is None:
-            raise RepositoryError(503, "LIVE_ACQUISITION_DISABLED", "Live acquisition is disabled.")
-        if not self._acquisition_slots.acquire(blocking=False):
-            raise RepositoryError(
-                503, "REPOSITORY_BUSY", "The acquisition concurrency limit is reached.",
-            )
-        started = monotonic()
-        deadline = started + self._policy.limits.seconds
-        commit = None
-        try:
-            self._check_cancelled(cancelled)
-            # Re-read immediately before invoking acquisition. There is no open DB session in Git.
-            if self._start(actor, source_id) != start:
-                raise _stale()
-            try:
-                tree = self._git.prepare(
-                    start.source.locator, start.source.ref, start.source.roots,
-                    self._policy.limits, deadline,
-                )
-                commit = tree.commit
-                self._check_cancelled(cancelled)
-                catalogs = self._validator.validate(tree, self._policy.limits, deadline)
-                self._check_cancelled(cancelled)
-                self._activate(
-                    actor, start, commit, tree.object_format, catalogs, started, cancelled,
-                )
-            except (AcquisitionError, CandidateRejected) as error:
-                self._check_cancelled(cancelled)
-                issues = (
-                    error.issues if isinstance(error, CandidateRejected)
-                    else (diagnostic(error.code, path=error.path),)
-                )
-                attempt = SyncAttempt(
-                    outcome="failed", finished_at=datetime.now(UTC),
-                    duration_ms=int((monotonic() - started) * 1000),
-                    commit=commit, diagnostics=issues,
-                )
-                self._record_failure(actor, start, attempt, cancelled)
-                raise RepositoryError(
-                    422, "REPOSITORY_SYNC_FAILED",
-                    "Candidate rejected. Authorized readers can inspect sync status.",
-                ) from None
-        finally:
-            self._acquisition_slots.release()
+        RepositorySyncService(self).synchronize(actor, source_id, cancelled=cancelled)
 
     @staticmethod
     def _check_cancelled(cancelled: Callable[[], bool]) -> None:
@@ -366,8 +355,7 @@ class TechnicalRepositoryService(GitRepositoryService):
             self._check_cancelled(cancelled)
             if monotonic() - started >= policy.limits.seconds:
                 raise AcquisitionError("ACQUISITION_TIMEOUT")
-            # The database owns both the original bytes and their visible binding. Do not
-            # acknowledge installation on an asynchronous PostgreSQL commit.
+            # PostgreSQL owns the visible binding; the Git pin was made durable first.
             store.session.execute(text("SET LOCAL synchronous_commit = on"))
             roots = tuple(source.roots)
             entries = [item.manifest_entry for item in catalogs]
@@ -392,7 +380,8 @@ class TechnicalRepositoryService(GitRepositoryService):
                     raise AcquisitionError("REPOSITORY_STORAGE_LIMIT")
                 snapshot = TechnicalSnapshotRecord(
                     tenant_id=store.tenant_id, source_id=source.id, id=uuid4(), commit=commit,
-                    object_format=object_format, ref=start.source.ref, roots=list(roots),
+                    object_format=object_format, content_storage="git",
+                    ref=start.source.ref, roots=list(roots),
                     roots_sha256=roots_hash, manifest_sha256=manifest,
                     policy_version=policy.version,
                     acquired_at=now, acquired_by=actor.user_id,
@@ -405,18 +394,17 @@ class TechnicalRepositoryService(GitRepositoryService):
                     path=item.occurrence.path, byte_length=item.occurrence.byte_length,
                     raw_sha256=item.occurrence.raw_sha256,
                     occurrence=item.occurrence.model_dump(mode="json"),
-                    content=item.content,
+                    storage_kind="git", content=None,
                 ) for item in catalogs)
             else:
                 if usage > policy.limits.tenant_bytes:
                     raise AcquisitionError("REPOSITORY_STORAGE_LIMIT")
                 if snapshot.manifest_sha256 != manifest:
                     raise AcquisitionError("REPOSITORY_INPUTS_UNAVAILABLE")
-                records = store.session.scalars(store.catalog_query(snapshot).options(
-                    undefer(TechnicalCatalogRecord.content)
-                ))
-                if {row.path: row.content for row in records} != {
-                    item.occurrence.path: item.content for item in catalogs
+                records = store.session.scalars(store.catalog_query(snapshot))
+                if {row.path: (row.byte_length, row.raw_sha256) for row in records} != {
+                    item.occurrence.path: (item.occurrence.byte_length, item.occurrence.raw_sha256)
+                    for item in catalogs
                 }:
                     raise AcquisitionError("REPOSITORY_INPUTS_UNAVAILABLE")
                 try:
@@ -431,6 +419,8 @@ class TechnicalRepositoryService(GitRepositoryService):
             source.last_attempt = SyncAttempt(
                 outcome="activated" if replaced else "reused", finished_at=now, commit=commit,
                 duration_ms=int((monotonic() - started) * 1000),
+                requested_ref=start.source.ref, actor_id=actor.user_id,
+                policy_version=policy.version,
             ).model_dump(mode="json")
             store.session.flush()
             self._check_cancelled(cancelled)
@@ -438,6 +428,23 @@ class TechnicalRepositoryService(GitRepositoryService):
                 raise AcquisitionError("ACQUISITION_TIMEOUT")
 
         self._command(actor, _SYNC, "activate", apply)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 

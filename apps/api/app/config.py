@@ -13,7 +13,7 @@ from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import URL
 
-from app.application.repository_policy import RepositoryPolicy
+from app.application.git_repositories.repository_policy import RepositoryPolicy
 
 
 class Settings(BaseSettings):
@@ -47,6 +47,7 @@ class Settings(BaseSettings):
     api_page_size_default: int = Field(default=50, ge=1, le=500)
     api_page_size_max: int = Field(default=200, ge=1, le=500)
     repository_policy: RepositoryPolicy | None = None
+    repository_root: Path | None = None
     governance_repository_root: Path | None = None
     catalog_import_max_input_bytes: int = Field(
         default=100 * 1024 * 1024,
@@ -64,12 +65,20 @@ class Settings(BaseSettings):
     batch_command_statement_timeout_ms: int = Field(default=300_000, ge=1_000, le=3_600_000)
     batch_command_transaction_timeout_ms: int = Field(default=1_800_000, ge=1_000, le=7_200_000)
 
-    @field_validator("governance_repository_root")
+    @field_validator("repository_root", "governance_repository_root")
     @classmethod
     def validate_governance_root(cls, value: Path | None) -> Path | None:
         if value is not None and not value.is_absolute():
-            raise ValueError("The Governance repository root must be absolute.")
+            raise ValueError("The repository root must be absolute.")
         return value
+
+    @model_validator(mode="after")
+    def resolve_repository_root(self) -> Settings:
+        if (self.repository_root is not None and self.governance_repository_root is not None
+            and self.repository_root != self.governance_repository_root):
+            raise ValueError("REPOSITORY_ROOT conflicts with GOVERNANCE_REPOSITORY_ROOT.")
+        self.repository_root = self.repository_root or self.governance_repository_root
+        return self
 
     @field_validator("oidc_issuer_url", "oidc_jwks_url")
     @classmethod

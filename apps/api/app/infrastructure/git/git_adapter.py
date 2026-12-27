@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Collaborative OSCAL Authors.
 
+import errno
 import hashlib
 import os
 import re
@@ -9,11 +10,14 @@ import subprocess
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from time import monotonic
-from typing import Protocol
 
-from app.application.repository_policy import RepositoryLimits, safe_component, within
+from app.application.git_repositories.repository_policy import (
+    RepositoryLimits,
+    safe_component,
+    within,
+)
+from app.infrastructure.git.git_transport import AcquisitionTransport
 
 _GIT_ID = {"sha1": re.compile(rb"[0-9a-f]{40}"), "sha256": re.compile(rb"[0-9a-f]{64}")}
 
@@ -32,18 +36,7 @@ class PinnedTree:
     files: dict[str, bytes]
     all_paths: frozenset[str]
     directories: frozenset[str]
-
-
-class AcquisitionTransport(Protocol):
-    """Trusted implementation must confine acquisition and return a single immutable pin.
-
-    No upstream transport is wired by this increment. The test implementation populates
-    the server-created bare repository from explicitly controlled local Git fixtures.
-    """
-
-    def acquire(
-        self, locator: str, ref: str, repository: Path, limits: RepositoryLimits, deadline: float
-    ) -> str: ...
+    workspace_files: dict[str, bytes] | None = None
 
 
 def _git(directory: Path, args: list[str], deadline: float, output_limit: int) -> bytes:
@@ -113,34 +106,146 @@ class GitAdapter:
             return False
         return _git(workspace, ["rev-parse", "--show-prefix"], monotonic() + 5, 32) == b"\n"
 
-    def prepare(
-        self, locator: str, ref: str, roots: tuple[str, ...], limits: RepositoryLimits,
-        deadline: float,
+    def prepare_local(
+        self, repository: Path, locator: str, ref: str, roots: tuple[str, ...],
+        limits: RepositoryLimits, deadline: float,
     ) -> PinnedTree:
         if self._transport is None:
             raise AcquisitionError("LIVE_ACQUISITION_DISABLED")
-        try:
-            with TemporaryDirectory(prefix="oscal-technical-") as temporary:
-                repository = Path(temporary)
-                _git(repository, ["init", "--bare", "--quiet", "--template="], deadline, 0)
-                initial_entries = {entry.name for entry in repository.iterdir()}
-                config = (repository / "config").read_bytes()
-                pin = self._transport.acquire(locator, ref, repository, limits, deadline)
-                self._check_staging(repository, limits, deadline)
-                if (
-                    {entry.name for entry in repository.iterdir()} - initial_entries - {"shallow"}
-                    or (repository / "config").read_bytes() != config
-                ):
-                    raise AcquisitionError("UNSAFE_GIT_STAGING")
-                return self._tree(repository, pin, roots, limits, deadline)
-        except OSError:
-            raise AcquisitionError("GIT_OBJECTS_UNAVAILABLE") from None
+        git_dir = repository / ".git"
+        before = self._storage_size(git_dir, limits, deadline)
+        config = (git_dir / "config").read_bytes()
+        pin = self._transport.acquire(locator, ref, repository, limits, deadline)
+        if (git_dir / "config").read_bytes() != config:
+            raise AcquisitionError("UNSAFE_GIT_STAGING")
+        self._check_staging(git_dir, limits, deadline, max_bytes=limits.tenant_bytes)
+        after = self._storage_size(git_dir, limits, deadline)
+        if after - before > limits.transfer_bytes:
+            raise AcquisitionError("ACQUISITION_LIMIT")
+        tree = self._tree(repository, pin, roots, limits, deadline)
+        assert tree.workspace_files is not None
+        workspace_bytes = sum(len(content) for content in tree.workspace_files.values())
+        if after + workspace_bytes > limits.tenant_bytes:
+            raise AcquisitionError("REPOSITORY_STORAGE_LIMIT")
+        return tree
 
     @staticmethod
-    def _check_staging(repository: Path, limits: RepositoryLimits, deadline: float) -> None:
+    def _storage_size(directory: Path, limits: RepositoryLimits, deadline: float) -> int:
+        total = entries = 0
+        for root, dirs, files in os.walk(directory, followlinks=False):
+            for name in dirs + files:
+                entries += 1
+                path = Path(root) / name
+                if monotonic() >= deadline or entries > limits.objects * 4 + 300:
+                    raise AcquisitionError("ACQUISITION_LIMIT")
+                if path.is_symlink() or name.endswith(".promisor"):
+                    raise AcquisitionError("UNSAFE_GIT_STAGING")
+                if name in files:
+                    info = path.stat()
+                    if info.st_nlink != 1:
+                        raise AcquisitionError("UNSAFE_GIT_STAGING")
+                    total += info.st_size
+        if total > limits.tenant_bytes:
+            raise AcquisitionError("REPOSITORY_STORAGE_LIMIT")
+        return total
+
+    def protect(self, repository: Path, commit: str) -> None:
+        _git(repository, ["update-ref", f"refs/oscal/pins/{commit}", commit],
+             monotonic() + 5, 0)
+        observed = _git(repository, ["rev-parse", "--verify", f"refs/oscal/pins/{commit}"],
+                        monotonic() + 5, 65).strip()
+        if observed != commit.encode("ascii"):
+            raise AcquisitionError("REPOSITORY_INPUTS_UNAVAILABLE")
+        try:
+            git_dir = repository / ".git"
+            for base in (git_dir / "objects", git_dir / "refs" / "oscal"):
+                for root, dirs, files in os.walk(base, followlinks=False):
+                    for name in files:
+                        with (Path(root) / name).open("rb") as handle:
+                            os.fsync(handle.fileno())
+                    self._fsync_directory(Path(root))
+            for parent in (git_dir / "refs", git_dir):
+                self._fsync_directory(parent)
+        except OSError:
+            raise AcquisitionError("REPOSITORY_INPUTS_UNAVAILABLE") from None
+
+    @staticmethod
+    def _fsync_directory(directory: Path) -> None:
+        descriptor = os.open(directory, os.O_RDONLY)
+        try:
+            try:
+                os.fsync(descriptor)
+            except OSError as error:
+                if error.errno not in {errno.EINVAL, errno.ENOTSUP}:
+                    raise
+        finally:
+            os.close(descriptor)
+
+    def original(self, repository: Path, commit: str, path: str, length: int) -> bytes:
+        # Both commit and path come from the database binding; never consult HEAD.
+        listing = _git(repository, ["ls-tree", "-z", commit, "--", path],
+                       monotonic() + 5, 1024)
+        if len(listing.split(b"\0")) != 2:
+            raise AcquisitionError("REPOSITORY_INPUTS_UNAVAILABLE")
+        fields, actual_path = listing[:-1].split(b"\t", 1)
+        mode, kind, oid = fields.split()
+        if (actual_path.decode("utf-8") != path or kind != b"blob"
+            or mode not in {b"100644", b"100755"}):
+            raise AcquisitionError("REPOSITORY_INPUTS_UNAVAILABLE")
+        return _git(repository, ["cat-file", "blob", oid.decode("ascii")],
+                    monotonic() + 5, length)
+
+    def verify_pin(self, repository: Path, commit: str) -> None:
+        observed = _git(repository, ["rev-parse", "--verify", f"refs/oscal/pins/{commit}"],
+                        monotonic() + 5, 65).strip()
+        if observed != commit.encode("ascii") or _git(
+            repository, ["cat-file", "-t", commit], monotonic() + 5, 16,
+        ) != b"commit\n":
+            raise AcquisitionError("REPOSITORY_INPUTS_UNAVAILABLE")
+
+    def advance(self, repository: Path, tree: PinnedTree) -> None:
+        """Materialize only checked regular files; never invoke checkout filters or hooks."""
+        assert tree.workspace_files is not None
+        marker = repository / ".git" / "oscal-current"
+        marker.unlink(missing_ok=True)
+        for root, dirs, files in os.walk(repository, topdown=False, followlinks=False):
+            for name in files:
+                path = Path(root) / name
+                if path.relative_to(repository).parts[0] not in {".git", ".oscal-lock"}:
+                    path.unlink()
+            for name in dirs:
+                path = Path(root) / name
+                if path.relative_to(repository).parts[0] != ".git":
+                    path.rmdir()
+        for name, content in tree.workspace_files.items():
+            target = repository / name
+            target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            target.write_bytes(content)
+            target.chmod(0o600)
+        _git(repository, ["-c", "core.logAllRefUpdates=false", "symbolic-ref", "HEAD",
+                          "refs/oscal/pins/" + tree.commit], monotonic() + 5, 0)
+        _git(repository, ["read-tree", "--reset", tree.commit], monotonic() + 5, 0)
+        temporary = repository / ".git" / "oscal-current.tmp"
+        temporary.write_text(tree.commit, encoding="ascii")
+        temporary.replace(marker)
+
+    def recover(self, repository: Path, commit: str, roots: tuple[str, ...],
+                limits: RepositoryLimits) -> None:
+        marker = repository / ".git" / "oscal-current"
+        if marker.is_file() and marker.read_text(encoding="ascii") == commit:
+            return
+        self.verify_pin(repository, commit)
+        tree = self._tree(repository, commit, roots, limits, monotonic() + limits.seconds)
+        self.advance(repository, tree)
+
+    @staticmethod
+    def _check_staging(repository: Path, limits: RepositoryLimits, deadline: float, *,
+                       max_bytes: int | None = None) -> None:
         objects_info = repository / "objects" / "info"
         if (
-            (objects_info / "alternates").exists()
+            (repository / "shallow").exists()
+            or (repository / "objects" / "pack" / "multi-pack-index").is_symlink()
+            or (objects_info / "alternates").exists()
             or (objects_info / "http-alternates").exists()
         ):
             raise AcquisitionError("UNSAFE_GIT_STAGING")
@@ -157,7 +262,7 @@ class GitAdapter:
                     if not path.is_file() or path.stat().st_nlink != 1:
                         raise AcquisitionError("UNSAFE_GIT_STAGING")
                     total += path.stat().st_size
-                    if total > limits.transfer_bytes:
+                    if total > (max_bytes if max_bytes is not None else limits.transfer_bytes):
                         raise AcquisitionError("ACQUISITION_LIMIT")
 
     def _tree(
@@ -211,15 +316,15 @@ class GitAdapter:
                 continue
             if mode not in {b"100644", b"100755"} or kind != b"blob" or oid not in sizes:
                 raise AcquisitionError("UNSAFE_REPOSITORY_ENTRY")
+            if path.split("/")[0] == ".oscal-lock":
+                raise AcquisitionError("UNSAFE_REPOSITORY_ENTRY")
             all_paths.add(path)
             if len(all_paths) > limits.files:
                 raise AcquisitionError("ACQUISITION_LIMIT")
-            if not any(within(path, root) and path != root for root in roots):
-                continue
             filename = path.rsplit("/", 1)[-1].casefold()
             if filename in {".gitattributes", ".gitmodules", ".lfsconfig"}:
                 # Inert configuration; never pass it to Git checkout or document discovery.
-                continue
+                pass
             size = sizes[oid]
             tree_size += size
             if size > limits.file_bytes or tree_size > limits.tree_bytes:
@@ -234,7 +339,11 @@ class GitAdapter:
             files[path] = content
         if any(root != "." and root not in directories for root in roots):
             raise AcquisitionError("REPOSITORY_ROOT_MISSING")
-        return PinnedTree(pin, fmt, files, frozenset(all_paths), frozenset(directories))
+        scoped = {path: content for path, content in files.items()
+                  if any(within(path, root) and path != root for root in roots)
+                  and path.rsplit("/", 1)[-1].casefold() not in
+                  {".gitattributes", ".gitmodules", ".lfsconfig"}}
+        return PinnedTree(pin, fmt, scoped, frozenset(all_paths), frozenset(directories), files)
 
     @staticmethod
     def _safe_path(raw_path: bytes, max_depth: int) -> str:
@@ -246,6 +355,23 @@ class GitAdapter:
         if len(raw_path) > 512 or len(parts) > max_depth or not all(map(safe_component, parts)):
             raise AcquisitionError("UNSAFE_REPOSITORY_PATH")
         return path
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 

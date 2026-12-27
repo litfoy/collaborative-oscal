@@ -2,8 +2,6 @@
 # Copyright The Collaborative OSCAL Authors.
 
 import hashlib
-import json
-from collections.abc import Iterable
 from dataclasses import dataclass
 from time import monotonic
 
@@ -12,9 +10,9 @@ from collaborative_oscal_oscal.repository_catalogs import (
     parsed_catalog_sha256,
 )
 
-from app.application.git_adapter import AcquisitionError, PinnedTree
+from app.application.git_repositories.repository_policy import RepositoryLimits
 from app.application.repository_contracts import CatalogOccurrence, Diagnostic
-from app.application.repository_policy import RepositoryLimits
+from app.infrastructure.git.git_adapter import AcquisitionError, PinnedTree
 
 _MESSAGES = {
     "CATALOG_JSON_REQUIRED": "Only complete single-file JSON Catalogs are supported.",
@@ -41,6 +39,7 @@ _MESSAGES = {
     "INVALID_COMMIT_PIN": "Acquisition did not return a full commit identity.",
     "UNSAFE_GIT_STAGING": "The isolated Git object store violated staging restrictions.",
     "REPOSITORY_STORAGE_LIMIT": "The tenant repository storage quota would be exceeded.",
+    "REPOSITORY_STORAGE_UNAVAILABLE": "The private local repository workspace is unavailable.",
     "REPOSITORY_INPUTS_UNAVAILABLE": "The retained inputs do not match the validated pin.",
 }
 
@@ -48,24 +47,6 @@ _MESSAGES = {
 def diagnostic(code: str, *, path: str | None = None) -> Diagnostic:
     return Diagnostic(
         code=code, message=_MESSAGES.get(code, "Catalog validation failed."), path=path,
-    )
-
-
-def roots_digest(roots: tuple[str, ...]) -> str:
-    return _digest(roots)
-
-
-def _digest(value: object) -> str:
-    return hashlib.sha256(json.dumps(value, separators=(",", ":")).encode("ascii")).hexdigest()
-
-
-def manifest_digest(
-    locator: str, commit: str, object_format: str, roots: tuple[str, ...],
-    entries: Iterable[tuple[str, int, str]],
-) -> str:
-    # v1: single-file Catalogs have no required model fragments. Hrefs stay inert.
-    return _digest(
-        ("single-file-catalog-v1", locator, object_format, commit, roots, sorted(entries))
     )
 
 
@@ -171,5 +152,11 @@ def _optional_string(value: object) -> str | None:
 
 def _preview_title(value: object) -> str | None:
     return value[:512] if isinstance(value, str) else None
+
+
+
+
+
+
 
 

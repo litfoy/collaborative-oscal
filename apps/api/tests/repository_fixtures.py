@@ -1,13 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Collaborative OSCAL Authors.
 
-import shutil
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
 from uuid import UUID
 
-from app.application.repository_policy import RepositoryLimits, RepositoryPolicy, SourceApproval
+from app.application.git_repositories.repository_policy import (
+    RepositoryLimits,
+    RepositoryPolicy,
+    SourceApproval,
+)
 
 RAW_CATALOG = (Path(__file__).parent / "fixtures" / "oscal_catalog.json").read_bytes()
 LOCATOR_A = "https://git.example.test/team-a/oscal.git"
@@ -55,8 +58,11 @@ class LocalGitTransport:
     ) -> str:
         self.calls.append((locator, ref))
         upstream = self.fixtures[locator]
-        pin = git(upstream, "rev-parse", "--verify", ref + "^{commit}")
-        shutil.copytree(upstream / ".git" / "objects", repository / "objects", dirs_exist_ok=True)
+        local_ref = f"refs/remotes/origin/{ref.removeprefix('refs/heads/')}"
+        git(repository, "-c", "protocol.file.allow=always", "-c", "maintenance.auto=0",
+            "-c", "gc.auto=0", "fetch", "--no-tags", str(upstream),
+            f"{ref}:{local_ref}")
+        pin = git(repository, "rev-parse", "--verify", local_ref + "^{commit}")
         self.after_pin(pin)
         return pin
 

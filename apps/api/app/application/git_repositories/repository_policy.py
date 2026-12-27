@@ -132,3 +132,4 @@ class RepositoryPolicy(BaseModel):
             and all(any(within(root, allowed) for allowed in approval.roots) for root in roots)
             for approval in self.sources
         )
+

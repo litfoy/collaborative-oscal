@@ -13,19 +13,21 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import require_tenant_permission, resolve_tenant_authorization
-from app.application.git_adapter import GitAdapter
+from app.api.repository_schemas import RegisterSource, UpdateSource
+from app.application.git_repositories.technical_repository_service import (
+    RepositoryActor,
+    TechnicalRepositoryService,
+)
 from app.application.repository_contracts import (
-    RegisterSource,
     RepositoryCatalogs,
     RepositoryError,
     SourceSummary,
     SyncStatus,
-    UpdateSource,
 )
-from app.application.repository_validator import ValidatorService
-from app.application.technical_repository_service import RepositoryActor, TechnicalRepositoryService
+from app.application.validation.validator_service import ValidatorService
 from app.config import get_settings
 from app.domain.identity.models import ActorKind, AuthorizedTenantContext, Permission
+from app.infrastructure.git.git_adapter import GitAdapter
 from app.persistence.command_boundary import CommandLimits
 from app.persistence.database import create_session_factory
 from app.persistence.identity import SQLIdentityRepository
@@ -58,7 +60,7 @@ def get_technical_repository_service() -> TechnicalRepositoryService:
     settings = get_settings()
     return TechnicalRepositoryService(
         GitAdapter(), ValidatorService(), settings.repository_policy, create_session_factory(),
-        CommandLimits.interactive(settings), _authorize,
+        CommandLimits.interactive(settings), _authorize, settings.repository_root,
     )
 
 
@@ -79,7 +81,7 @@ async def repository_error_handler(request: Request, error: Exception) -> JSONRe
 def register(
     payload: RegisterSource, context: RequireManage, service: RepoService,
 ) -> SourceSummary:
-    return service.register(_actor(context), payload)
+    return service.register(_actor(context), payload.to_domain())
 
 
 @router.get("")
@@ -105,7 +107,7 @@ def inspect(
 def update(
     source_id: UUID, payload: UpdateSource, context: RequireManage, service: RepoService,
 ) -> SourceSummary:
-    return service.update(_actor(context), source_id, payload)
+    return service.update(_actor(context), source_id, payload.to_domain())
 
 
 @router.post("/{source_id}/deactivate")
@@ -167,7 +169,5 @@ def original(
                         "Content-Disposition": 'attachment; filename="catalog.json"',
                         "X-Content-Type-Options": "nosniff",
                     })
-
-
 
 

@@ -20,20 +20,23 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.api import dependencies
 from app.api import technical_repository_routes as routes
 from app.application.authorization import ROLE_PERMISSIONS
-from app.application.git_adapter import GitAdapter
+from app.application.git_repositories.repository_policy import RepositoryPolicy
+from app.application.git_repositories.technical_repository_service import (
+    RepositoryActor,
+    TechnicalRepositoryService,
+)
 from app.application.repository_contracts import RepositoryError
-from app.application.repository_policy import RepositoryPolicy
-from app.application.repository_validator import ValidatorService
 from app.application.services import GrcService
-from app.application.technical_repository_service import RepositoryActor, TechnicalRepositoryService
+from app.application.validation.validator_service import ValidatorService
 from app.authentication.tokens import InvalidAccessToken
 from app.config import Settings
 from app.domain.identity.models import Permission, TenantRole
+from app.infrastructure.git.git_adapter import GitAdapter
 from app.main import app
 from app.persistence.command_boundary import CommandBoundary, CommandLimits
+from app.persistence.git_repositories.repository_models import TechnicalSourceRecord
 from app.persistence.identity import SQLIdentityRepository, SQLMembershipRepository
 from app.persistence.repositories import SQLAlchemyUnitOfWork
-from app.persistence.repository_models import TechnicalSourceRecord
 from tests.database_role_harness import OwnerCleanup
 from tests.repository_fixtures import (
     LOCATOR_A,
@@ -76,12 +79,13 @@ class Harness:
     scope: RepositoryPolicy
     upstream_a: Path
     upstream_b: Path
+    root: Path
 
     def service(self, *, scope: RepositoryPolicy | None = None,
                 offline: bool = False) -> TechnicalRepositoryService:
         service = TechnicalRepositoryService(
             GitAdapter(None if offline else self.transport), ValidatorService(),
-            scope or self.scope, self.runtime, COMMAND_LIMITS, routes._authorize,
+            scope or self.scope, self.runtime, COMMAND_LIMITS, routes._authorize, self.root,
         )
         app.dependency_overrides[routes.get_technical_repository_service] = lambda: service
         return service
@@ -163,12 +167,14 @@ def repos(
     monkeypatch.setattr(dependencies, "create_session_factory", lambda: runtime)
     monkeypatch.setattr(dependencies, "get_access_token_validator", TestTokenValidator)
     upstream_a, upstream_b = init(tmp_path / "source-a"), init(tmp_path / "source-b")
+    root = tmp_path / "repositories"
+    root.mkdir(mode=0o700)
     suffix = "/technical-repositories"
     harness = Harness(TestClient(app), f"/api/v1/tenants/{tenant}{suffix}",
                       f"/api/v1/tenants/{other}{suffix}", admin, viewer, editor, inactive,
                       RepositoryActor(tenant, tokens[admin]), own, runtime,
                       LocalGitTransport({LOCATOR_A: upstream_a, LOCATOR_B: upstream_b}),
-                      policy(tenant, other), upstream_a, upstream_b)
+                      policy(tenant, other), upstream_a, upstream_b, root)
     harness.service()
     try:
         yield harness
@@ -187,6 +193,16 @@ def test_distinct_occurrences_and_offline_restart(repos: Harness) -> None:
     assert repos.status(a)["generation"] == 0
     assert repos.transport.calls == []
     assert repos.sync(a).status_code == repos.sync(b).status_code == 204
+    clone_a = repos.root / str(repos.actor.tenant_id) / "technical" / a.rsplit("/", 1)[1]
+    clone_b = repos.root / str(repos.actor.tenant_id) / "technical" / b.rsplit("/", 1)[1]
+    assert clone_a != clone_b
+    assert (clone_a / "scope/source.json").read_bytes() == RAW_CATALOG
+    assert (clone_b / "scope/source.json").read_bytes() == RAW_CATALOG
+    assert git(clone_a, "status", "--porcelain") == ""
+    with repos.own() as session:
+        assert session.scalar(text("""SELECT count(*) FROM technical_repository_catalogs
+            WHERE tenant_id=:tenant AND (content IS NOT NULL OR storage_kind <> 'git')"""),
+            {"tenant": repos.actor.tenant_id}) == 0
     assert git(repos.upstream_a, "rev-parse", REF) == commit_a
     assert git(repos.upstream_b, "rev-parse", REF) == commit_b
     for workspace in (repos.upstream_a, repos.upstream_b):
@@ -205,7 +221,7 @@ def test_distinct_occurrences_and_offline_restart(repos: Harness) -> None:
 from uuid import UUID
 from os import environ
 from app.api.technical_repository_routes import get_technical_repository_service
-from app.application.technical_repository_service import RepositoryActor
+from app.application.git_repositories.technical_repository_service import RepositoryActor
 service = get_technical_repository_service()
 actor = RepositoryActor(UUID(environ['TEST_TENANT']), UUID(environ['TEST_ACTOR']))
 assert not service._git.acquisition_available
@@ -213,6 +229,7 @@ print(service.catalogs(actor, UUID(environ['TEST_SOURCE'])).model_dump_json())
     """], check=True, capture_output=True, text=True, timeout=15, env=os.environ | {
         "DATABASE_URL": repos.runtime.kw["bind"].url.render_as_string(hide_password=False),
         "AUTH_MODE": "keycloak", "REPOSITORY_POLICY": repos.scope.model_dump_json(),
+        "REPOSITORY_ROOT": str(repos.root),
         "TEST_TENANT": str(repos.actor.tenant_id), "TEST_ACTOR": str(repos.actor.user_id),
         "TEST_SOURCE": left["source_id"],
     })
@@ -273,6 +290,8 @@ def test_activation_is_all_or_nothing_reports_failures_and_denies_history(repos:
     assert repos.sync(url).status_code == 204
     active = repos.status(url)["visible"]
     assert active["generation"] == 1 and active["commit"] == good
+    clone = repos.root / str(repos.actor.tenant_id) / "technical" / url.rsplit("/", 1)[1]
+    assert (clone / "a.json").read_bytes() == RAW_CATALOG
     assert repos.sync(url).status_code == 204
     reused = repos.status(url)
     assert reused["last_attempt"]["outcome"] == "reused"
@@ -286,6 +305,7 @@ def test_activation_is_all_or_nothing_reports_failures_and_denies_history(repos:
     assert repos.sync(url).status_code == 422
     status = repos.status(url)
     assert status["visible"]["commit"] == good and status["last_attempt"]["commit"] == bad
+    assert (clone / "a.json").read_bytes() == RAW_CATALOG
     assert status["last_attempt"]["diagnostics"][0]["code"] == "CATALOG_SPLIT_UNSUPPORTED"
     next_pin = commit(repos.upstream_a, {"a.json": RAW_CATALOG + b"\n"}, shell_path)
     assert repos.sync(url).status_code == 204
@@ -301,6 +321,7 @@ def test_concurrent_refreshes_activate_only_newer_winner(repos: Harness) -> None
     first = commit(repos.upstream_a, {"a.json": RAW_CATALOG})
     ready = Event()
     release = Event()
+    waiting_started = Event()
 
     def after_pin(pin: str) -> None:
         if pin == first:
@@ -308,19 +329,33 @@ def test_concurrent_refreshes_activate_only_newer_winner(repos: Harness) -> None
             assert release.wait(15)
 
     url = repos.register()
+    service = repos.service()
+    original_start = service._start
+
+    def observe_start(actor: RepositoryActor, source_id: UUID):
+        result = original_start(actor, source_id)
+        if ready.is_set():
+            waiting_started.set()
+        return result
+
+    service._start = observe_start  # type: ignore[method-assign]
     repos.transport.after_pin = after_pin
-    with ThreadPoolExecutor(max_workers=1) as threads:
-        late = threads.submit(repos.sync, url)
+    with ThreadPoolExecutor(max_workers=2) as threads:
+        earlier = threads.submit(repos.sync, url)
         try:
             assert ready.wait(10)
             assert repos.status(url)["visible"] is None
             newer = commit(repos.upstream_a, {"a.json": RAW_CATALOG + b"\n", "b.json": RAW_CATALOG})
-            assert repos.sync(url).status_code == 204
+            waiting = threads.submit(repos.sync, url)
+            assert waiting_started.wait(10)
         finally:
             release.set()
-        assert late.result(timeout=15).status_code == 409
+        assert earlier.result(timeout=15).status_code == 204
+        assert waiting.result(timeout=15).status_code == 409
+    assert repos.status(url)["visible"]["commit"] == first
+    assert repos.sync(url).status_code == 204
     status = repos.status(url)
-    assert status["generation"] == 1 and status["visible"]["commit"] == newer
+    assert status["generation"] == 2 and status["visible"]["commit"] == newer
     assert status["visible"]["catalog_count"] == 2 and status["last_attempt"]["commit"] == newer
 
 
@@ -433,6 +468,105 @@ def test_scope_narrowing_and_deactivation_do_not_delete_or_repoint(repos: Harnes
         assert session.scalar(text("""
             SELECT count(*) FROM technical_repository_catalogs WHERE tenant_id=:tenant
         """), {"tenant": repos.actor.tenant_id}) == 3
+
+
+def test_two_refs_same_commit_reuse_first_pin_and_record_new_observation(repos: Harness) -> None:
+    pin = commit(repos.upstream_a, {"catalog.json": RAW_CATALOG})
+    git(repos.upstream_a, "branch", "release", pin)
+    url = repos.register()
+    assert repos.sync(url).status_code == 204
+    first = repos.status(url)["visible"]
+    changed = repos.client.put(url, headers=auth(repos.admin), json={
+        "expected_version": 1, "name": "Team Catalogs", "roots": ["."],
+        "ref": "refs/heads/release",
+    })
+    assert changed.status_code == 200
+    assert repos.sync(url).status_code == 204
+    result = repos.status(url)
+    assert result["generation"] == 1
+    assert result["visible"]["commit"] == pin
+    assert result["visible"]["acquired_at"] == first["acquired_at"]
+    assert result["last_attempt"]["outcome"] == "reused"
+    assert result["last_attempt"]["requested_ref"] == "refs/heads/release"
+    assert result["last_attempt"]["actor_id"] == str(repos.actor.user_id)
+    with repos.own() as session:
+        assert session.scalar(text("""SELECT count(*) FROM technical_repository_snapshots
+            WHERE tenant_id=:tenant"""), {"tenant": repos.actor.tenant_id}) == 1
+
+
+def test_unrelated_model_activates_zero_catalog_git_snapshot(repos: Harness) -> None:
+    pin = commit(repos.upstream_a, {"ar.json": b'{"assessment-results":{"example":true}}'})
+    url = repos.register()
+    assert repos.sync(url).status_code == 204
+    result = repos.client.get(url + "/catalogs", headers=auth(repos.viewer))
+    assert result.status_code == 200
+    assert result.json()["visible"]["commit"] == pin
+    assert result.json()["visible"]["catalog_count"] == 0
+    assert result.json()["occurrences"] == []
+    with repos.own() as session:
+        assert session.scalar(text("""SELECT content_storage FROM technical_repository_snapshots
+            WHERE source_id=:source_id"""), {"source_id": UUID(url.rsplit("/", 1)[1])}) == "git"
+        assert session.scalar(text("""SELECT count(*) FROM technical_repository_catalogs
+            WHERE source_id=:source_id"""), {"source_id": UUID(url.rsplit("/", 1)[1])}) == 0
+    assert repos.client.get(url + "/catalogs/original", headers=auth(repos.viewer),
+                            params={"commit": pin, "path": "ar.json"}).status_code == 404
+
+
+def test_missing_protected_pin_fails_closed_even_when_worktree_exists(repos: Harness) -> None:
+    commit(repos.upstream_a, {"catalog.json": RAW_CATALOG})
+    url = repos.register()
+    assert repos.sync(url).status_code == 204
+    clone = repos.root / str(repos.actor.tenant_id) / "technical" / url.rsplit("/", 1)[1]
+    visible = repos.status(url)["visible"]
+    assert (clone / "catalog.json").read_bytes() == RAW_CATALOG
+    git(clone, "update-ref", "-d", f"refs/oscal/pins/{visible['commit']}")
+    for endpoint, params in (("/sync-status", {}), ("/catalogs", {}),
+                             ("/catalogs/original", {"commit": visible["commit"],
+                                                      "path": "catalog.json"})):
+        response = repos.client.get(url + endpoint, headers=auth(repos.viewer), params=params)
+        assert response.status_code == 409
+        assert response.json()["detail"]["code"] == "REPOSITORY_INPUTS_UNAVAILABLE"
+
+
+def test_post_commit_worktree_failure_keeps_visible_pin_and_repairs_on_retry(
+    repos: Harness, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    first = commit(repos.upstream_a, {"catalog.json": RAW_CATALOG})
+    url = repos.register()
+    assert repos.sync(url).status_code == 204
+    clone = repos.root / str(repos.actor.tenant_id) / "technical" / url.rsplit("/", 1)[1]
+    updated = RAW_CATALOG + b"\n"
+    second = commit(repos.upstream_a, {"catalog.json": updated})
+    service = repos.service()
+    advance = service._git.advance
+    failed = False
+
+    def interrupted(repository: Path, tree) -> None:
+        nonlocal failed
+        if not failed:
+            failed = True
+            (repository / ".git/oscal-current").unlink()
+            (repository / "catalog.json").write_bytes(b"interrupted")
+            raise OSError("Interrupted after commit")
+        advance(repository, tree)
+
+    monkeypatch.setattr(service._git, "advance", interrupted)
+    response = repos.sync(url)
+    assert response.status_code == 503
+    assert response.json()["detail"]["code"] == "REPOSITORY_WORKTREE_UNAVAILABLE"
+    status = repos.status(url)
+    assert status["visible"]["commit"] == second
+    assert status["generation"] == 2
+    assert status["last_attempt"]["outcome"] == "activated"
+    assert repos.client.get(url + "/catalogs/original", headers=auth(repos.viewer),
+                            params={"commit": second, "path": "catalog.json"}).content == updated
+    assert repos.client.get(url + "/catalogs/original", headers=auth(repos.viewer),
+                            params={"commit": first, "path": "catalog.json"}).status_code == 404
+    assert (clone / "catalog.json").read_bytes() == b"interrupted"
+    assert repos.sync(url).status_code == 204
+    assert (clone / "catalog.json").read_bytes() == updated
+    assert git(clone, "status", "--porcelain") == ""
+    assert repos.status(url)["last_attempt"]["outcome"] == "reused"
 
 
 def test_invalid_locators_do_not_echo_submitted_credentials(repos: Harness) -> None:

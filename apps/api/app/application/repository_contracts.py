@@ -3,43 +3,12 @@
 
 from datetime import datetime
 from typing import Annotated, Literal
-from unicodedata import category
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
-
-from app.application.repository_policy import approved_roots, branch_ref, https_locator
+from pydantic import BaseModel, Field
 
 Version = Annotated[int, Field(ge=1, le=2_147_483_647, strict=True)]
 Generation = Annotated[int, Field(ge=0, le=2_147_483_647)]
-
-
-class SourceConfiguration(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)]
-    ref: str
-    roots: tuple[str, ...]
-
-    _ref = field_validator("ref")(branch_ref)
-    _roots = field_validator("roots")(approved_roots)
-
-    @field_validator("name")
-    @classmethod
-    def check_name(cls, value: str) -> str:
-        if any(category(character).startswith("C") for character in value):
-            raise ValueError("Repository names must not contain control characters.")
-        return value
-
-
-class RegisterSource(SourceConfiguration):
-    locator: str
-
-    _locator = field_validator("locator")(https_locator)
-
-
-class UpdateSource(SourceConfiguration):
-    expected_version: Version
 
 
 class SourceSummary(BaseModel):
@@ -67,6 +36,9 @@ class SyncAttempt(BaseModel):
     finished_at: datetime
     duration_ms: int
     commit: str | None = None
+    requested_ref: str | None = None
+    actor_id: UUID | None = None
+    policy_version: str | None = None
     diagnostics: tuple[Diagnostic, ...] = ()
 
 
