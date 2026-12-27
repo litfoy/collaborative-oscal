@@ -44,10 +44,12 @@ the service reports the conflict and preserves both histories. It must never sil
 merge external changes, overwrite the remote or force-push during normal operation.
 The push trigger and response to temporary remote unavailability remain open.
 
-A complete clone exposes reachable history. Only recipients authorized for that history
-may receive it. A more limited recipient needs a filtered export that excludes unrelated
-documents and prepared revisions. Native offline resolution of external dependencies
-remains an open requirement.
+Reject any Governance push, clone or export that would disclose prepared or
+unbound revisions, including through reachable history. Verify authorization
+for the entire transfer and its destination. An authorized tip or destination
+alone is insufficient. If the history cannot be verified, refuse the transfer.
+A limited recipient may receive only an authorized subset without restricted
+history. Native offline resolution of external dependencies remains open.
 
 ### Technical Repositories
 
@@ -55,9 +57,16 @@ The team remains the sole publisher. Collaborative OSCAL may fetch and materiali
 upstream revision locally. It may never edit, commit or push team documents.
 
 The service interface and Git adapter enforce this distinction. Local filesystem writes
-for synchronization are permitted. Use read-only remote credentials where available.
-Registration and refresh must follow the approved acquisition restrictions in ADR 0030.
-Support for additional transports or private upstreams requires separate review.
+for synchronization are permitted. Apply the previously approved acquisition safeguards.
+[ADR 0030](0030-external-oscal-sources.md) proposes refinements for local workspaces.
+The initial design uses anonymous upstream access to approved public HTTPS sources.
+Private upstreams, credentials or other transports require separate review.
+
+**PO decision, 2026-12-27.** Only active `TENANT_ADMIN` members of the relevant tenant
+receive `repository:manage` and `repository:sync`. The backend checks each independently
+under [ADR 0029](0029-alpha-authorization-types-provenance.md). Registration and local
+browsing never trigger a fetch. The existing demo Catalog editor retains its current
+role and has neither permission. Governance remote rights remain separate and open.
 
 ## Workspace layout
 
@@ -92,7 +101,7 @@ A registered repository keeps its identity independently of its display name.
 
 This allows a shared catalog view and shared mappings for verified identical content
 while preserving each origin. A mismatch must remain visible to authorized users.
-The comparison algorithm and mapping eligibility rules belong to a separate decision.
+[ADR 0031](0031-cross-source-context.md) proposes the comparison and mapping eligibility rules.
 
 ## Service boundaries
 
@@ -124,27 +133,39 @@ Governance service. Browser clients receive no direct filesystem or Git access.
 
 ## Synchronization and visibility
 
-The backend authorizes each synchronization request. An explicit action in the frontend
-is one possible trigger. The trigger mechanism and any schedule remain undecided.
+Require an explicit authenticated request and check `repository:sync` before any
+network access. The frontend may initiate the request. Scheduled synchronization
+is outside the initial increment.
 
-For a Technical Repository, the service fetches the selected upstream state, identifies
-the exact commit and prepares a consistent candidate workspace. It discovers supported
-catalogs and validates them before making the candidate visible.
+**PO decision, 2026-12-27.** Activate the entire supported Catalog set within the
+configured scope of one Technical Repository commit atomically. No individual Catalog
+may advance if another in-scope Catalog fails validation. Other OSCAL models do not
+participate in this Catalog check.
+
+Capture the expected generation of the visible view for that tenant and repository
+before fetching, including an initial state for the first refresh. Resolve the requested
+ref once, prepare an isolated candidate at that commit and validate the supported
+Catalogs outside the installation gate.
 
 ```mermaid
 flowchart TD
-    A["Authorize refresh"] --> B["Fetch and pin candidate commit"]
-    B --> C["Prepare workspace and discover catalogs"]
-    C --> D{"Validation successful?"}
-    D -->|Yes| E["Expose validated revision"]
-    D -->|No| F["Report failure and retain last valid view"]
+    A["Authorize and capture view generation"] --> B["Fetch and pin one commit"]
+    B --> C{"Entire Catalog set valid?"}
+    C -->|Yes| D{"Gate checks pass and generation matches?"}
+    C -->|No| F["Reject candidate and retain current view"]
+    D -->|No| F
+    D -->|Yes| E["Activate complete view and advance generation"]
 ```
 
-The proposed initial policy activates a repository revision as a unit. If validation
-fails, readers keep the previous validated view with a visible refresh error. On the
-first failed synchronization, no validated view exists. Readers must never see a mix
-of partially updated files. The Product Owner still needs to confirm whether valid
-catalogs may advance independently when another catalog fails.
+Under the installation gate, recheck authorization, registration, scope, quotas,
+pinned inputs and expected generation as specified in ADR 0030. Atomically replace
+the visible binding and advance its generation only after the inputs are durable.
+Reject stale candidates without rolling back a newer activation. A separate token
+protects each explicit business selection. Refresh never advances those selections.
+
+On failure, keep the current validated view and report its age, commit and refresh
+error. If no refresh has succeeded, there is no validated view. Readers must never
+see a mixture of commits.
 
 A missing control can make an existing mapping unusable without invalidating the catalog.
 Report such a mapping separately and preserve its original historical bindings.
@@ -188,9 +209,9 @@ establish a complete backup or approve a publication.
 
 ## Open decisions and scope
 
-Confirm the initial split-model policy, activation granularity, synchronization triggers
-and level of independent workspace usability. Select the Git implementation and locking
-mechanism during technical design.
+Confirm the initial split-model policy, user-facing trigger, Governance remote
+authorization and transfer policy, and level of independent workspace usability.
+Select the Git implementation and locking mechanism during technical design.
 
 This proposal establishes repository boundaries. It does not authorize implementation,
 change production storage authority or define a roadmap work package. Cross-store

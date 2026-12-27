@@ -88,11 +88,21 @@ Separate the fetched candidate, the validated view available for browsing and
 the explicit selection used by a mapping or assessment. A new fetch alone
 changes neither the visible view nor an existing selection.
 
-ADR 0034 proposes activating a complete validated Catalog set per repository.
-The Product Owner has yet to confirm activation granularity. Under either
-policy, readers must see a consistent view with explicit gaps. A failed
-first refresh leaves no validated view. A later failure preserves the previous
-usable view and reports its age, commit and refresh error.
+**PO decision, 2026-12-27.** Activate the entire supported Catalog set
+within the configured scope of one Technical Repository commit atomically.
+A single invalid in-scope Catalog prevents activation of the whole candidate.
+Never mix Catalogs from different commits or silently drop a failing Catalog
+from the validation set. Unrelated OSCAL models are outside this first check.
+A failed initial refresh leaves no validated view. On a subsequent failure,
+preserve the current validated view and report its commit, age and the error.
+
+Capture the expected generation of the visible repository view before fetch,
+including a defined initial state when no view exists. Under the installation
+gate, compare it with the current generation. Atomically bind the complete
+validated view and advance its generation on replacement. Reject stale
+activation even when the registration and permissions remain unchanged.
+A stale attempt must never restore its starting view over a newer one.
+Version explicit mapping and assessment selections independently.
 
 A Control removed from an otherwise valid Catalog may leave a mapping
 unresolved. Report the affected mapping separately and exclude it from current
@@ -232,12 +242,12 @@ verify closure and digests and reauthorize before serving.
 
 Centralize decisions on trusted actor, tenant, action and source, including
 indirect dependencies. The ADR 0029 §3 amendment defines the following separation of authority.
-Actual role assignments require explicit review.
+The Product Owner confirmed the initial assignment on 2026-12-27.
 
 | Action | Required authority |
 |---|---|
-| Register; configure, deactivate or retire | Explicit source administration under server policy; no implicit fetch. |
-| Acquire or refresh | Independently assignable acquisition authority on an approved active source; no configuration right. |
+| Register; configure, deactivate or retire | Require `repository:manage` under server policy. No implicit fetch. |
+| Acquire or refresh | Require `repository:sync` on an approved active source. This permission alone grants no configuration right. |
 | Discover or read retained material | Active tenant `catalog:read` for approved public sources initially; no network side effects. |
 | Onboard or extend external Catalog | Source read plus `catalog:import` via the [0031 path](0031-cross-source-context.md). |
 | Author mappings | `catalog:write` plus access to all sides of the document being read or written. |
@@ -254,13 +264,12 @@ protected source set, not just the selected pair. Include indirect consumers
 unsupported uses rather than losing the source key. Preservation is independent
 of current access. No speculative ACL schema, policy engine or admin console.
 
-**Grant review before implementation (12).** `ROLE_PERMISSIONS` currently gives
-`TENANT_ADMIN` `frozenset(Permission)`. Merely extending that enum would expand
-authority. Require a human-reviewed explicit allowlist of assignments and negative
-tests for every existing role, including demo, CLI and seed paths. Neither admin,
-import, read nor write alone implies network access. Administration must not
-trigger a test fetch; discovery of retained data must not refresh implicitly.
-See the [ADR 0029 amendment](0029-alpha-authorization-types-provenance.md).
+**Initial grants (12).** Under the [ADR 0029 amendment](0029-alpha-authorization-types-provenance.md),
+only an active `TENANT_ADMIN` in the relevant tenant receives both permissions.
+Enforce the explicitly reviewed allowlist. Check the requested permission
+independently of role names, library permissions and other grants. Never
+trigger a test fetch from administration or refresh while reading local data.
+The existing demo Catalog editor receives neither permission.
 
 - Apply ADRs 0003, 0005–0007 and 0029 §§3, 8, 10. Require trusted active membership,
   explicit acquisition authority before network I/O,
@@ -269,7 +278,7 @@ See the [ADR 0029 amendment](0029-alpha-authorization-types-provenance.md).
   by tenant; enforce composite references and least-privilege runtime grants.
   No implied fetch right from browsing or a System role. Perform external I/O and
   input checks **outside** the installation gate. Inside the bounded command,
-  recheck actor, grants, registration version, scope, quotas and staged digests;
+  recheck actor, grants, registration version, view generation, scope, quotas and staged digests;
   commit the application-visible binding atomically or discard the candidate.
   Make the verified inputs durable before exposing their binding. Never
   assume one transaction spans Git and PostgreSQL. A retry reuses the same pin.
@@ -304,6 +313,12 @@ work package or add requirements to 29.1c4a or 29.1c4b.
   Verify distinct source IDs, commit and path bindings, unchanged original
   bytes and no writes to either upstream. Refresh one repository while
   reading the other. Verify that a failed refresh exposes no mixed state.
+- Submit a commit with one valid and one invalid supported Catalog. Activate
+  neither. Check the initial failure and a failure after successful activation.
+  A valid Catalog set accompanied by an unrelated AR passes this Catalog check.
+- Start two refreshes at generation 17. Activate one as generation 18. Reject
+  the late candidate even if its commit still validates. Verify that generation
+  18, its complete Catalog set and all explicit business selections survive.
 - Verify that ordinary local reads and source administration initiate no
   network calls. Disable external acquisition and continue to read already
   authorized, available local material.
@@ -330,15 +345,13 @@ commits do not establish the same context. These are not runtime defaults.
   and bytes, verify digests, reproduce the same closure and diagnostics, and
   reject corrupted copies without live substitution.
 - Exercise expiry, overlapping selections, working and historical references,
-  force-push, replacement, shared bytes and cleanup races. Test admin-only vs
-  refresh-only, revoked cache access and quota refusal.
+  force-push, replacement, shared bytes and cleanup races. Test isolated manage-only and
+  sync-only permission inputs, revoked cache access and quota refusal.
 
 ## Product Owner decisions and deferrals
 
-Obtain explicit role assignments before implementation, including how the
-authenticated presenter may refresh without granting every Catalog editor
-network authority. A demo identity gets no exception. Confirm allowed origins,
-roots, model/version matrix, retention rights, quotas and offline distribution
+A presenter who initiates a live refresh needs an active `TENANT_ADMIN` membership. Confirm allowed origins, roots, the model/version matrix,
+retention rights, quotas and offline distribution
 before the corresponding operations. Refuse reliance where preservation is
 prohibited. For Technical Repositories, exclude private credentials, upstream
 writes, pull requests, branch management, orchestration, scheduled synchronization,

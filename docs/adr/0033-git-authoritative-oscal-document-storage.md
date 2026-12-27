@@ -74,9 +74,10 @@ where required. Historical data must never acquire invented digests, approvals o
 
 A failure between Git and PostgreSQL must leave no visible publication with missing
 content. A retry must preserve the original publisher and produce exactly one effective
-publication. Prepared but unbound revisions must remain inaccessible through normal
-reads, exports and exposed history. A separate consistency design must demonstrate
-these properties before a production authority change.
+publication. Keep prepared or unbound revisions out of ordinary reads and visible history.
+Reject any Governance push, clone or export that would disclose them, including through
+reachable ancestors. Authorization of the destination alone is insufficient.
+A separate consistency design must demonstrate these properties before a production authority change.
 
 ## Incremental migration
 
@@ -95,7 +96,10 @@ written revisions. No pilot model, work package or migration sequence is selecte
 ## Interaction with existing decisions
 
 Earlier substantive Product Owner decisions remain in force except where explicitly amended.
-The following conflicts require targeted reconciliation. This draft changes no ADR status.
+The companion revisions propose the reconciliations below for ADRs 0004, 0029, 0030
+and 0031. Their inclusion does not approve the proposals as a whole. Separate PO
+decisions retain their stated scope. Other rows record migration dependencies and
+obligations to preserve. This draft changes no ADR status.
 
 | ADR | Storage impact and retained obligation |
 |---|---|
@@ -103,13 +107,14 @@ The following conflicts require targeted reconciliation. This draft changes no A
 | 0013 | Move complete Mapping Collection revisions to Git. Preserve the OSCAL document's mapping semantics, revision checks and member projection. |
 | 0017, 0019, 0020 | Reconcile immutable snapshot reads with Git-backed content. Preserve exact historical exports and distinguish editable working data from published versions. |
 | 0029 | Preserve authorization, participation history, separation of duties, publisher identity, canonical digest and idempotent publication. |
-| 0030 | Narrow the blanket Git exclusion for application-owned OSCAL documents. Revisit PostgreSQL authority for retained external copies separately. Keep read-only acquisition and selective retention. |
-| 0031 | Reconcile its reliance on ADR 0013 persistence with Git-backed revisions. Protect the complete relied-on collection, selected relationships and actual source occurrences. |
+| 0030 | The revision limits the upstream write prohibition to Technical Repositories. The retention medium for protected external copies remains open. Keep read-only acquisition and selective retention. |
+| 0031 | The revision retains ADR 0013 persistence until explicit cutover. Protect the complete relied-on collection, selected relationships and actual source occurrences. |
 | 0032 | Preserve the existing “restore without Git” obligation pending an explicit decision on its scope. A remote or local replica alone cannot demonstrate recovery. |
 
-Shared mapping applicability across verified identical catalogs requires separate treatment
-of the source-specific rules in ADR 0031. Storage authority alone grants no permission to
-reuse an assessment result.
+The Product Owner confirmed shared mapping applicability across verified identical
+Catalogs. [ADR 0031](0031-cross-source-context.md) proposes the comparison procedure
+and eligibility checks. Storage authority alone grants no permission to reuse an
+assessment result.
 
 ## Consequences and remaining decisions
 
