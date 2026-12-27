@@ -772,3 +772,102 @@ interoperability decisions 7, 9, 11 and 12, not changes to revision 4's D1–D12
   [TB-ADR29-12](../../TECHNICAL_DEBT.md), all package boundaries and activation
   gates. This amendment accepts no milestone and enables no writer or capture.
 
+
+## Proposed amendment — 2026-12-27 — repository authorization
+
+### Scope and status
+
+This proposal extends the repository access provisions of the 23 December
+external reliance amendment (§§1, 3, 8 and 10). The Product Owner handover
+records approval of that earlier amendment. Its pending status in the
+27 December export is preserved above for historical comparison. Only this
+new proposal awaits review here. Approved revision 4 and D1–D12 remain intact.
+
+[ADR 0034](0034-git-repository-architecture.md) distinguishes Technical
+Repositories from the Governance Repository. The backend must authorize the
+actor, tenant, repository and requested operation separately. A configured
+remote, Git credential, local working copy or successful validation supplies
+no application permission. The same rules apply to direct and indirect calls.
+
+### Operation boundaries (§§1, 3 and 8)
+
+The following rows describe required checks. They grant no role, introduce
+no permission names and leave the existing System and AP capability matrix
+unchanged.
+
+| Operation | Required authority and limits |
+|---|---|
+| Register, configure, deactivate or retire a Technical Repository | Explicit source administration within tenant policy. Configuration must not trigger a clone, test connection or refresh. |
+| Acquire or refresh a Technical Repository | Separate acquisition authority for the approved active source before any network access, including the initial fetch. No configuration privilege follows. Never push to a Technical Repository. |
+| Discover or inspect available Catalogs | Active membership and `catalog:read` under the initial approved public-source policy in [ADR 0030](0030-external-oscal-sources.md). Reading local material triggers no network access. |
+| Onboard or extend an external Catalog | Source access plus `catalog:import` and the lineage checks in [ADR 0031](0031-cross-source-context.md). Discovery alone grants no import authority. |
+| Author or change a Mapping Collection | `catalog:write` plus access to every represented side and required dependency. Verify exact revision bindings. |
+| Save or publish a Governance document | Apply the existing §3 authority for the actual document, binding and operation. An internal Git commit implements the authorized command and confers no independent publishing power. |
+| Configure the Governance remote | Require an explicit tenant-scoped configuration decision. Configuration alone grants no transfer authority. |
+| Fetch from or push to the Governance remote | Require explicit authorization for the direction, destination and transfer scope. Technical source acquisition and ordinary document writes confer no such right. Reject unauthorized history disclosure and unexpected remote changes. |
+
+The Governance Repository has one operational writer, Collaborative OSCAL.
+Do not expose a generic Git write endpoint that bypasses document commands.
+A full clone or push can disclose reachable history. Verify authorization for
+the entire transfer, including its destination. Exclude prepared, unbound
+revisions from user-visible history and exports. If the permitted scope cannot
+be established, refuse the transfer.
+
+### Shared Catalogs and historical access (§§3, 6–9)
+
+Apply source checks before grouping, counting or displaying mismatches.
+Show warnings and errors to all users authorized for the affected sources.
+Protect search, previews, diagnostics, caches, downloads and exports equally.
+
+A shared normative mapping does not delegate permissions between teams.
+For reuse, verify access to the authored bindings, the occurrences actually
+used and the dependencies required by ADR 0031. An unrelated occurrence in
+a display group alone adds no assessment dependency. A cited multi-pair
+collection still requires access to the complete protected document and all
+represented sources, including unselected pairs. Retain protected material on
+revocation and deny unauthorized reads of inseparable content.
+
+Synchronization, validation, grouping and library mapping work alone do not
+establish System participation. Effective external evidence edits remain
+native AR commands under the 23 December amendment and
+[ADR 0032](0032-external-assessment-results.md). Preserve the distinction
+between retriever, Git author, assessor and original publisher. A Git operation
+cannot establish personal independence or create an AR publication event.
+
+### Command boundary (§10)
+
+Authorize acquisition before network I/O. Fetch and validate the candidate
+outside the installation gate. Before exposing a selection, recheck the actor,
+active membership, grants, repository registration and version, permitted
+scope, expected tokens, quotas and pinned content under the gate. If any
+check fails, leave the prior visible selection unchanged. Apply §10 retry
+rules to the same pinned candidate. Never substitute a newer branch tip.
+
+Keep outbound transfers outside the database transaction. A successful push
+does not publish an application document. A failed transfer cannot justify
+repeating a publication or changing its publisher. The cross-store protocol
+and recovery design under [ADR 0033](0033-git-authoritative-oscal-document-storage.md)
+remain separate decisions.
+
+### Pending role decisions and verification
+
+The exported `application/authorization.py` assigns `frozenset(Permission)`
+to `TENANT_ADMIN`. Adding repository permissions to that enumeration could
+silently expand access. Require explicit human review of role assignments
+before enabling these operations. Preserve the separation of tenant
+permissions and resource capabilities. No automatic grant follows from
+tenant administration, System roles, library access, demo status or CLI use.
+
+The Product Owner still needs to assign source administration, acquisition,
+Governance remote configuration and transfer authority. The transfer trigger
+and any service identity remain open. No implicit grant applies in the interim.
+
+Verify the separation with negative tests for existing roles, demo users,
+CLI and seed paths. Cover administration without acquisition, acquisition
+without administration, revocation during refresh, restricted grouped views,
+loss of access to an unselected mapping pair and unauthorized history transfer.
+
+These checks concern the proposed repository integration. They add no
+retroactive criterion to 29.1c4a and leave existing 29.1c4b obligations
+unchanged. This amendment accepts no milestone, activates no work package
+and authorizes no implementation, writer, grant or participation capture.

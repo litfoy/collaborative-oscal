@@ -2,6 +2,20 @@
 
 - **Status:** Proposed
 - **Date:** 2026-12-22
+- **Proposed revision:** 2026-12-27
+- **Related proposals:** [ADR 0030](0030-external-oscal-sources.md), [ADR 0033](0033-git-authoritative-oscal-document-storage.md) and [ADR 0034](0034-git-repository-architecture.md)
+
+## Revision scope
+
+The repository export labels the original ADR “Proposed”. The Product Owner
+handover records prior approval of the earlier decisions. The status above
+applies to this revision. Historical status reconciliation remains separate.
+
+This revision changes the earlier restriction of mapping applicability to
+individual Catalog lineages. The Product Owner now requires one normative
+mapping to apply across all verified identical occurrences within the
+organization. Preserve distinct source identities, exact revision bindings
+and protected assessment context. The comparison algorithm remains a proposal.
 
 ## Context and decision drivers
 
@@ -10,7 +24,7 @@ The parties may revise their catalogs, mappings and assessments independently.
 Reviewers need to know both what is related **now** and what a particular
 decision relied on **then**. Those questions require different reads.
 
-[ADR 0013](0013-oscal-control-mappings.md) makes OSCAL Mapping Collection JSONB
+In the pre-migration implementation, [ADR 0013](0013-oscal-control-mappings.md) makes OSCAL Mapping Collection JSONB
 authoritative. `MappingService._validate_sources` in
 `apps/api/app/application/mappings.py` checks both sides against tenant Catalog
 revisions and their control indexes. `_catalog_href` uses authenticated revision
@@ -21,19 +35,69 @@ reconstruct the mapping relied upon after an edit or deletion.
 
 ## Proposed decision
 
-**Product Owner direction (1, 6, 10, 14):** independent authorities keep separate
-Catalog identities. Mapping validity follows exact revisions in those lineages,
-not Git activity. Protect active citations from deletion, require review of
-affected edits and preserve the complete relied-on Mapping Collection at native
-AR publication (2, 3, 10). Decision 14 applies even to unrelated Catalog pairs
-in the same document. Formal approval of this ADR remains pending.
+### Catalog identity and source provenance
 
-### Keep one mapping authority
+The earlier Product Owner direction (1, 6, 10, 14) keeps independent publishers
+and their Catalog histories distinguishable. Share normative mappings across
+proven identical content. Continue to protect active citations, review affected
+edits and preserve complete collections at native Assessment Results (AR)
+publication (2, 3, 10). Decision 14 still covers unrelated Catalog pairs in
+the same collection.
 
-Retain ADR 0013 persistence, editing, validation, projections and export. Extend
-provenance and snapshot retention, not the relationship vocabulary. Do not build
-a parallel graph database, merge catalogs or represent mappings as pairs of
-unqualified strings.
+Apply the organizational convention within a tenant. Never infer permission
+to compare across tenants. Distinguish three concepts:
+
+| Concept | Meaning |
+|---|---|
+| Catalog lineage and revision | The tenant-local Catalog identity and immutable revision to which an authored mapping refers. |
+| Source occurrence | A specific document in a registered source at a full commit and path, including its original bytes, digest and required dependencies under ADR 0030. |
+| Identity group | A derived set of verified identical Catalogs for navigation and shared mapping use. It conveys no ownership or access rights. |
+
+A group may change on refresh. Never use a mutable group identifier in place
+of an authored revision or an occurrence selected for assessment.
+
+### Comparison and diagnostics
+
+Compare validated Catalogs from the relevant selected repository states.
+Use the root Catalog UUID, distinct from the application Catalog ID and
+nested UUIDs. Compare each candidate directly with the pinned document.
+
+| Root UUID | Content comparison | Result and action |
+|---|---|---|
+| Same | Original bytes identical | Group and apply the same normative mappings. |
+| Same | Original bytes differ | Report an identity conflict as an error. Do not share through the conflicting comparison. |
+| Different | Identical after excluding only the root UUID | Group, share the mappings and report a UUID mismatch as a warning. |
+| Different | Other differences remain | Keep separate. Explicit control mappings between the Catalogs are permitted. |
+
+Show warnings and errors to all authorized users of the affected sources,
+including in grouped Catalog and mapping views. Show the repositories and
+revisions involved. Filter before grouping, counts, search and diagnostics.
+Never disclose a restricted source through a visible group's membership.
+
+**Proposed procedure for complete JSON files.** Check original length, digest
+and byte equality first. Different UUIDs necessarily change the bytes. For
+that case only, compare copies with the root `catalog.uuid` value replaced
+by the same marker. Locate the JSON value structurally and preserve every
+other byte. Reject ambiguous input. Never rewrite a stored original or
+normalize nested UUIDs, metadata, array order or Control text.
+
+This strict proposal treats formatting-only changes under the same UUID as
+a conflict for cross-source sharing. The existing [import path](../catalog-import.md)
+may still recognize the same parsed revision. Keep both findings visible.
+Confirm the formatting policy before implementation. Where original bytes
+or a complete supported representation are unavailable, report comparison
+as unverified and withhold automatic sharing. Do not fabricate original bytes.
+
+### One mapping authority
+
+Keep the standard OSCAL Mapping Collection as the sole authority for the
+authored relationship. Retain the validation, member projection, editing and
+export rules of ADR 0013. JSONB remains authoritative until an approved
+cutover under ADR 0033. After cutover, Governance Git holds the complete
+application-managed document revision. Shared applicability is derived and
+does not create additional collection entries or rewrite their original hrefs.
+
+Apply the following rules to each mapping:
 
 - For an explicitly selected, supported external Catalog, bind a dedicated
   tenant-local, read-only Catalog identity to its source lineage and index the
@@ -51,8 +115,11 @@ unqualified strings.
   and manifest selected at mapping authorship for each external side, distinct
   from the occurrence actually relied on by an assessor. Do not overwrite first
   import provenance or infer either occurrence from a latest pointer.
-- In one protected transaction validate both indexes, side bindings and authority,
-  save the standard document and refresh its relational projection. Keep origin
+- Validate both indexes, side bindings and authority. Expose the saved
+  document and refreshed member projection as one consistent outcome.
+  Retain the current transaction until cutover. After cutover, require
+  verified revision bindings under ADR 0033 without assuming an atomic
+  transaction across Git and PostgreSQL. Keep origin
   metadata outside OSCAL. Preserve document and entry identity/version rules,
   source and target sets, relationship and rationale. Reverse only subset/superset
   for inverse display. No pairwise expansion of sets, transitivity, inferred
@@ -65,21 +132,47 @@ unqualified strings.
   sets and direction, and label its authority. Unresolved or unsupported entries
   are inspectable, not usable joins. Do not silently import them as local edits.
 
-### Revision eligibility on refresh
+### Shared applicability and refresh
 
-The [import path](../catalog-import.md) hashes the parsed document with sorted
-object keys, not file bytes. Whitespace or key order alone can change the raw
-hash without changing that digest. Array order and changed metadata can change
-the parsed digest. This is not semantic equivalence. Validate before reuse;
-require a proven tenant, registration, logical Catalog lineage and revision
-binding. Never merge by title, UUID, control names, bytes or digest across
-Catalogs. Organizations decide normalization and explicit relationships.
+A user selects two Catalog revisions as the source and target of a mapping.
+The entries describe relationships between specific Control sets. The
+existence of a mapping between Catalogs does not assert that the Catalogs
+are identical or that their entire contents are equivalent.
 
-| Refresh result | Mapping consequence |
+Apply an existing mapping to every authorized, verified identical occurrence
+on either side without requiring another mapping. Check the original binding,
+candidate content, exact Control membership and source rights on each side.
+Keep the original direction, complete sets, rationale and relationship.
+Do not infer eligibility through a chain of mappings or group membership.
+A UUID mismatch alone does not disqualify an otherwise identical Catalog.
+
+**Example.** A local collection maps Team A's CNSC-188 at A1 to a local
+requirement. Team B publishes the same Catalog at B1. The user sees the
+mapping when browsing B1 without creating a second entry. If an assessor
+uses B1, preserve A1 as the authoring occurrence and B1 as the actual
+reliance occurrence. No observation, finding or test result transfers
+between teams. Team C with the same content except for its root UUID receives
+the same mapping and a visible warning.
+
+| Refresh result | Effect on current use |
 |---|---|
-| Same lineage and same indexed revision, including formatting changes or a return to that revision | Eligible without reconfirmation. New commits, ARs, APs, SSPs and unrelated files do not mutate or invalidate the assertion. Recheck assessment scope separately. |
-| New Catalog revision | Old assertion remains on old revision only. Show differences; require explicit review, selection and validated authoring against the new revision. No transfer. |
-| Different authority or uncertain continuity | Stop automatic association. Require explicit source decision; separate identity for independent authority, even with identical bytes. |
+| New commit with unchanged Catalog bytes, including changes to unrelated files, APs, ARs or SSPs | Reuse the assertion. Record the actual occurrence selected for reliance and recheck assessment scope. |
+| A separately verified identical occurrence appears or returns | Apply the existing mapping without recreating it. Preserve all prior pins and any UUID warning. |
+| A changed Catalog no longer matches the authored revision | Stop shared use for that occurrence. Require explicit review and validated authoring before applying the relationship to changed content. |
+| Required Control disappears or a side cannot be resolved | Exclude the entry from current applicable results. Keep it inspectable with a diagnostic. This alone does not block repository synchronization. |
+| Source is replaced, moves ambiguously or lacks verified continuity | Require an explicit source decision before reuse. Re-establish authorization and verify identity independently. Never transfer lineage automatically. |
+
+For example, if B2 removes CNSC-188, the assertion authored against A1
+remains intact. B2 cannot use it, even if a different Control has a similar
+title. A later reappearance of the ID alone cannot restore applicability.
+Historical reliance on B1 continues to use the protected B1 bytes.
+
+Keep current eligibility separate from working citation freshness and
+historical replay. When shared applicability is relied upon, protect both
+the authored and actual occurrences, the comparison rule and version,
+the inputs, outcome and relevant diagnostics. Verify them on replay
+without applying a newer grouping rule retroactively. Other members of a
+display group do not become assessment inputs merely by appearing there.
 
 Reuse `MappingWorkspace`, revision lists and `MappingControlPicker`. Add source,
 lineage and occurrence labels, selection and authorized drill-down without typed
@@ -104,7 +197,7 @@ it owns no facts. Keep the existing Compliance Explorer's request scope and
 page-local grouping unchanged (ADRs 0024 and 0026 are **Proposed**). Navigate
 to a separate comparison and to authorized editors, not new Explorer mutations.
 
-### Multi-pair collections: preservation is not assessment scope
+### Multi-pair collections and assessment scope
 
 **Confirmed Product Owner direction (14).** Pin one complete reviewed OSCAL JSON value per cited
 collection per draft, with its canonical digest and side bindings. Capture on
@@ -148,7 +241,7 @@ require a future architectural decision; introduce no separate access model.
   the key, even if selected semantics match. Review all citations sharing that
   pin together. Never substitute a newer document on publish or replay.
 
-**WP-S0 design obligation.** `MappingService._build_document` derives collection
+**Existing WP-S0 design obligation (deferred, no activation).** `MappingService._build_document` derives collection
 `matching-rationale` from the first entry. Editing an unrelated first entry can
 therefore change generated provenance. Classify which shared fields govern the
 selected assertion and which changes merely reflect generation. Neither a full
@@ -185,21 +278,35 @@ revision per entry) without keeping a general edit history.
 
 ## Consequences, alternatives and migration
 
-This proposes a **narrow extension of ADR 0013's consequences** for PO approval:
-retain copies at reliance, not a history of every edit. Deletion can release live
-protection only; retained context still protects referenced revisions. Add
-tenant-composite foreign keys, immutable snapshots and restricted deletion with
-separate runtime-role tests. Do not retrofit origin, decisions or missing mapping
-history onto prior publications. Show unavailable history explicitly.
+Protect the reviewed collection and the revisions actually used, independently
+of the live document and its Git history. A Git commit alone cannot identify
+which entries a reviewer selected or which identical occurrence they used.
+Deletion can release live protection only. Keep tenant-qualified references,
+immutable snapshots and restricted deletion with separate runtime-role tests.
+Never retrofit missing origins, comparison outcomes or mapping history onto
+prior publications. Identify unavailable history explicitly.
 
-Saving only a hash cannot reconstruct a deleted document. Full event sourcing
-or replacing the native mapping store adds migration and synchronization risks
-without solving a demonstrated gap. A separate external-member persistence model
-would need evidence that read-only Catalog bindings cannot preserve revision
-integrity or interoperability. Prove that binding first, including digest reuse.
+Shared use avoids duplicating normative assertions across engineering teams.
+It requires reproducible comparison and authorization of original and actual
+sources. A digest alone cannot reconstruct a deleted document. Do not create
+a second mapping store or infer a new assessment decision from Git activity.
 
 ## Acceptance criteria
 
+These criteria cover the full relationship and assessment design. They do
+not expand the initial repository increment, change 29.1c4a or 29.1c4b, or
+activate any work package.
+
+- Verify all four comparison outcomes, including the warning for a changed
+  root UUID and the error for conflicting bytes under the same UUID. Test
+  altered nested UUIDs, metadata, formatting and missing original bytes.
+- Author once against A1 and demonstrate reuse at B1 on either mapping side.
+  Verify unchanged collection content, exports and authoring pins. Remove
+  a Control at B2. Verify that only affected uses disappear, the refresh
+  succeeds and historical B1 reliance remains reproducible offline.
+- Verify that a third occurrence cannot bridge a failed comparison. Revoke
+  access to one source and check grouped results, counts and diagnostics
+  for indirect disclosure. Never propagate external test outcomes.
 - Map a real external control to a local requirement using human-readable
   selectors; verify exported OSCAL, direction, set membership and both pins.
   Repeat with duplicate IDs across independent repositories and multiple catalogs.
@@ -224,9 +331,12 @@ integrity or interoperability. Prove that binding first, including digest reuse.
 
 ## Implementation choices and deferrals
 
-Specify continuity evidence after moves
-and permitted reference-copy uses before onboarding. Follow
+Confirm the comparison representation and formatting policy, treatment of
+split models and handling of conflicts involving several sources. Define
+continuity evidence after moves and permitted reference-copy uses before
+onboarding. Follow
 [ADR 0032](./0032-external-assessment-results.md) for publication identity and
 separation of duties. Defer generic mapping import, new
 System/implementation assertion workflows, general
-Profile Resolution (ADR 0016) and automated mapping or reassessment.
+Profile Resolution (ADR 0016), automatic creation of new mapping assertions
+and automated reassessment.

@@ -2,6 +2,27 @@
 
 - **Status:** Proposed
 - **Date:** 2026-12-22
+- **Proposed revision:** 2026-12-27
+- **Related proposals:** [ADR 0033](0033-git-authoritative-oscal-document-storage.md) and [ADR 0034](0034-git-repository-architecture.md)
+
+## Revision scope
+
+The 27 December export labels the original ADR “Proposed”. The Product Owner
+handover records prior approval of the 23 December decisions. The status above
+applies to this revised text. Reconciliation of historical status is separate.
+
+The Product Owner approved Option F and incremental migration strategy B on
+24 December 2026. This draft revises the external acquisition and storage
+assumptions of 22 December. It preserves the earlier source protection and
+historical replay obligations. It does not change the approval status of the
+earlier decisions or authorize implementation.
+
+[ADR 0033](0033-git-authoritative-oscal-document-storage.md) assigns document
+authority. [ADR 0034](0034-git-repository-architecture.md) defines repository
+types, local workspaces and Git operations. This record governs access to
+external sources, including the handling of untrusted content, provenance,
+selection, retention and replay. Its upstream write prohibition applies to
+Technical Repositories. Governance remote operations fall under ADR 0034.
 
 ## Context and decision drivers
 
@@ -23,21 +44,60 @@ Trestle integration and authorized tenant-wide visibility of approved public
 sources. Both live acquisition and offline replay are required. How to enforce
 these decisions remains proposed.
 
-Add an optional acquisition adapter inside the modular monolith (ADRs 0001,
-0004). Start with explicitly requested, anonymous, read-only Git fetches from
-approved public HTTPS repositories. No Git server, checkout or network access
-is required for ordinary operation. Never store application operational data in
-Git. PostgreSQL remains authoritative for registrations, retained copies,
-relationships and decisions; the publisher alone owns the external originals.
-Do not change repositories, require a manifest from publishers or install hooks.
+### Technical Repository boundary
 
-Initial scope: authenticated application-initiated acquisition and refresh of
-explicitly approved public HTTPS Git repositories. Process completed, supported
-OSCAL **JSON** in supported Trestle workspaces or standalone. Interpret controlled
-`trestle://` references only in a proven workspace. Include generic external AR
-inspection and the versioned [Compass Lab reading](0032-external-assessment-results.md).
-This does not narrow ordinary standalone Catalog import. A separately selected
-report may be retained as inert supporting evidence, not executed or assembled.
+Engineering teams control their upstream repositories. The application may
+fetch and materialize an exact revision in a tenant-local Technical Repository
+working copy. Local writes needed for synchronization are permitted. Enforce
+read-only upstream access in the Technical Repository service and Git adapter.
+Never author, commit or push team content, install hooks, require publisher
+manifests or change the publisher's layout.
+
+External acquisition remains optional. A tenant can operate without registering
+a Technical Repository. Reading an available local selection requires neither
+an upstream connection nor an external Git server. Local Git may be required
+for the Governance Repository and for synchronized technical workspaces.
+
+PostgreSQL retains source registrations, authorization, selections, application
+relationships and decisions. Publishers retain authority over external originals.
+Registration, synchronization, indexing and evidence retention do not transfer
+authorship or create an application-owned Governance document. Preserve the
+independent [authorized Catalog import](0010-catalog-import-http-adapter.md) path.
+
+### Acquisition and initial scope
+
+Start with authenticated, explicitly requested acquisition by the application.
+Access approved public HTTPS Git repositories anonymously. Authorization of
+the initiating user and authentication to the upstream are separate concerns.
+The initial external-source policy excludes private upstreams and credentials.
+
+The proposed first increment discovers and validates completed, supported
+OSCAL Catalog JSON documents. Support standalone documents and documents in
+verified Trestle workspaces. Report unsupported or incomplete layouts separately.
+Other OSCAL models may coexist in the same repository without being imported or
+treated as invalid Catalogs. Generic external Assessment Results (AR) inspection
+and the versioned [Compass Lab reading](0032-external-assessment-results.md)
+remain part of the wider design, outside this first increment. Retain separately
+selected reports only as inert evidence.
+
+### Refresh and visibility
+
+The Technical Repository service prepares an isolated candidate at the resolved
+commit. The Validator Service coordinates validation through the OSCAL adapter.
+Separate the fetched candidate, the validated view available for browsing and
+the explicit selection used by a mapping or assessment. A new fetch alone
+changes neither the visible view nor an existing selection.
+
+ADR 0034 proposes activating a complete validated Catalog set per repository.
+The Product Owner has yet to confirm activation granularity. Under either
+policy, readers must see a consistent view with explicit gaps. A failed
+first refresh leaves no validated view. A later failure preserves the previous
+usable view and reports its age, commit and refresh error.
+
+A Control removed from an otherwise valid Catalog may leave a mapping
+unresolved. Report the affected mapping separately and exclude it from current
+applicable results. Preserve historical bindings and never redirect the
+mapping to a different revision during refresh.
 
 ### Identity and repeatability
 
@@ -71,10 +131,30 @@ report may be retained as inert supporting evidence, not executed or assembled.
    Failed attempts cannot replace the last usable selection. Show its age and pin,
    not a claim that it is current. Disabling a source stops fetches, not retention.
 
+### Catalogs shared across repositories
+
+If two teams publish identical Catalogs, keep both occurrences even when the
+Catalog Explorer groups them and a single normative mapping applies to both.
+Record the occurrence selected at authoring separately from the one actually
+used in an assessment. Shared applicability never transfers implementation
+status, evidence or authority between teams.
+
+Show UUID mismatches and identity conflicts to all authorized users of the
+affected sources. Apply source checks before grouping or reporting counts.
+Matching UUIDs with conflicting content prevent automatic consolidation.
+The comparison rule and the amendment to the source-specific mapping rules
+belong in [ADR 0031](0031-cross-source-context.md).
+
 ### Selection and retention
 
-Fetch scope bounds inspection, not retention. Combine all obligations; a single
-mutable status or last access time cannot represent them.
+A working copy is a replaceable operational cache. Bound its scope, lifetime
+and storage use independently of the retention obligations below. Do not retain
+an unrestricted clone or its ancestors indefinitely as a side effect of
+selecting one file. Local branches, remote availability and ordinary Git
+garbage collection provide no guarantee of historical preservation.
+
+Combine all obligations. A single mutable status or last access time cannot
+represent them.
 
 | Basis | Entry and release |
 |---|---|
@@ -138,8 +218,10 @@ verify closure and digests and reauthorize before serving.
   verified TLS and public destination checks at connection time, including DNS
   changes. Deny redirects, local/private/metadata destinations, embedded credentials,
   implicit credentials, alternate transports and repository-defined network access.
-  Use isolated temporary storage, no working-tree execution, hooks, filters,
-  symlinks, submodule recursion or LFS retrieval. Treat displayed content as
+  Use isolated temporary staging for each fetch. The managed working copy
+  must expose only permitted regular files from the pinned tree to the parser.
+  Verify their bytes against that tree. Prohibit working-tree execution,
+  hooks, filters, symlinks, submodule recursion and LFS retrieval. Treat displayed content as
   untrusted text and links as inert. Do not expose credentials or raw errors.
 - Enforce limits on elapsed time, concurrency, transfer and expanded sizes, Git
   objects, files, document size, parser complexity, graph depth and fan-out, and
@@ -149,7 +231,8 @@ verify closure and digests and reauthorize before serving.
 ### Source authorization and commands
 
 Centralize decisions on trusted actor, tenant, action and source, including
-indirect dependencies. Proposed extension of ADR 0029 §3, not existing grants:
+indirect dependencies. The ADR 0029 §3 amendment defines the following separation of authority.
+Actual role assignments require explicit review.
 
 | Action | Required authority |
 |---|---|
@@ -177,7 +260,7 @@ authority. Require a human-reviewed explicit allowlist of assignments and negati
 tests for every existing role, including demo, CLI and seed paths. Neither admin,
 import, read nor write alone implies network access. Administration must not
 trigger a test fetch; discovery of retained data must not refresh implicitly.
-See the proposed [ADR 0029 amendment](0029-alpha-authorization-types-provenance.md).
+See the [ADR 0029 amendment](0029-alpha-authorization-types-provenance.md).
 
 - Apply ADRs 0003, 0005–0007 and 0029 §§3, 8, 10. Require trusted active membership,
   explicit acquisition authority before network I/O,
@@ -187,20 +270,50 @@ See the proposed [ADR 0029 amendment](0029-alpha-authorization-types-provenance.
   No implied fetch right from browsing or a System role. Perform external I/O and
   input checks **outside** the installation gate. Inside the bounded command,
   recheck actor, grants, registration version, scope, quotas and staged digests;
-  commit atomically or discard. A retry reuses the same pin, not a moving ref.
+  commit the application-visible binding atomically or discard the candidate.
+  Make the verified inputs durable before exposing their binding. Never
+  assume one transaction spans Git and PostgreSQL. A retry reuses the same pin.
 
 ## Alternatives, consequences and migration
 
-Live links lose history; mirroring operational data in Git introduces a second
-writer and deployment dependency. A full repository mirror retains unrelated
-content. Prefer additive source, occurrence, byte and manifest storage in
-PostgreSQL with immutable referenced rows and deletion protection. Back up and
-restore bytes with manifests and [historical contexts](./0031-cross-source-context.md).
-This costs storage and may limit large repositories. Do not backfill origins for
-old imports or require a connector at startup. A digest detects change, not
-publisher authenticity. No new service, worker or dependency is selected here.
+Live links cannot preserve a disappearing source. A complete mirror can retain
+unrelated history, while copying every external document into Governance Git
+obscures ownership. Use bounded local workspaces for inspection and selectively
+protect the exact bytes, manifests and [historical contexts](0031-cross-source-context.md)
+required for replay.
+
+The earlier proposal preferred PostgreSQL for retained bytes. The target
+retention medium remains open under ADR 0033. Existing protected copies remain
+subject to their current storage and deletion safeguards until an approved
+transition verifies recovery. Do not backfill origins for old imports.
+
+Back up and restore protected inputs, dependencies and decisions consistently.
+Preserve the [ADR 0032](0032-external-assessment-results.md) restore-without-Git
+obligation pending an explicit scope decision. Access to a working copy or
+upstream alone cannot demonstrate that guarantee. A digest detects change
+but cannot authenticate the publisher.
 
 ## Acceptance criteria
+
+These criteria cover the full external-source design. They do not define a
+work package or add requirements to 29.1c4a or 29.1c4b.
+
+### Catalog acquisition and isolation
+
+- Use two approved Technical Repositories containing the same Catalog.
+  Verify distinct source IDs, commit and path bindings, unchanged original
+  bytes and no writes to either upstream. Refresh one repository while
+  reading the other. Verify that a failed refresh exposes no mixed state.
+- Verify that ordinary local reads and source administration initiate no
+  network calls. Disable external acquisition and continue to read already
+  authorized, available local material.
+- Exercise identical IDs across tenants and repositories, revoked permission
+  during fetch, malformed files, unsafe paths and destinations, resource
+  exhaustion and interrupted refresh. Verify rollback and isolation.
+- Compare standalone and nested workspace fixtures. Reject partial loads and
+  prove no parser-triggered network access, filesystem escape or mutation.
+
+### Wider integration and historical replay
 
 Preferred January 2027 candidate, pending final access, closure and rights
 verification: [cncf-compliance](https://github.com/oscal-compass-lab/cncf-compliance)
@@ -208,20 +321,17 @@ at `17e8db19ccc7a1319433055eae2e3f274e6c399b` then
 `4eaf57734e321dc06f1ca28d7b3e7c390dc676f7`. Equal individual files at other
 commits do not establish the same context. These are not runtime defaults.
 
-- Run standalone with Git disabled. From the authenticated GUI fetch a real
-  approved repository, discover completed files, repeat a pin and refresh after
-  ref movement. Verify byte identity, provenance and no upstream writes.
-- Exercise identical IDs across tenants and repositories, revoked permission
-  during fetch, malformed files, unsafe paths/network destinations, resource
-  exhaustion and interrupted refresh. Demonstrate rollback and no leakage.
+- From the authenticated GUI fetch a real approved repository, discover
+  completed files, repeat a pin and refresh after ref movement. Verify byte
+  identity, provenance and no upstream writes. Verify offline operation
+  with external acquisition disabled.
+
 - Remove network access and upstream availability. Restore retained manifests
   and bytes, verify digests, reproduce the same closure and diagnostics, and
   reject corrupted copies without live substitution.
 - Exercise expiry, overlapping selections, working and historical references,
   force-push, replacement, shared bytes and cleanup races. Test admin-only vs
-  refresh-only, revoked cache access and quota refusal. Compare standalone and
-  nested workspace fixtures; reject partial loads and prove no parser-triggered
-  network access, filesystem escape or workspace mutation.
+  refresh-only, revoked cache access and quota refusal.
 
 ## Product Owner decisions and deferrals
 
@@ -230,6 +340,7 @@ authenticated presenter may refresh without granting every Catalog editor
 network authority. A demo identity gets no exception. Confirm allowed origins,
 roots, model/version matrix, retention rights, quotas and offline distribution
 before the corresponding operations. Refuse reliance where preservation is
-prohibited. Exclude private credentials, upstream writes, pull requests, branch
-management, orchestration, scheduled synchronization, Markdown assembly, general
-distributed reconstruction and Profile Resolution. Defer source-specific ACLs.
+prohibited. For Technical Repositories, exclude private credentials, upstream
+writes, pull requests, branch management, orchestration, scheduled synchronization,
+Markdown assembly, general distributed reconstruction and Profile Resolution.
+Defer source-specific ACLs.
