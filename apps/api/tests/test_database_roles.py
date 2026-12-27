@@ -15,6 +15,8 @@ from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
+from alembic.config import Config
+from alembic.script import ScriptDirectory
 from sqlalchemy import Engine, create_engine, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import DBAPIError, OperationalError
@@ -33,6 +35,7 @@ from app.persistence.database_roles import (
     _assert_dbapi_role,
     apply_privileges,
 )
+from tests.conftest import ALEMBIC_INI
 from tests.database_role_harness import OwnerCleanup, run_synchronized
 
 pytestmark = [pytest.mark.integration, pytest.mark.database_roles]
@@ -195,7 +198,7 @@ def test_database_schema_and_migrated_objects_are_owned_by_owner(owner_engine: E
         head = connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
     assert (database_owner, schema_owner, object_owners) == (OWNER_ROLE, OWNER_ROLE, {OWNER_ROLE})
     assert set(tables) == set(RUNTIME_TABLE_ACCESS)
-    assert head == "e8b2f4c6d0a3"
+    assert head == ScriptDirectory.from_config(Config(str(ALEMBIC_INI))).get_current_head()
 
 
 def test_objects_created_by_later_migrations_are_owner_owned_and_denied_by_default(

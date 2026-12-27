@@ -24,6 +24,8 @@ class Permission(StrEnum):
     CATALOG_READ = "catalog:read"
     CATALOG_WRITE = "catalog:write"
     CATALOG_IMPORT = "catalog:import"
+    REPOSITORY_MANAGE = "repository:manage"
+    REPOSITORY_SYNC = "repository:sync"
 
 
 #: Reserved issuer of technical actors (ADR 0029 §2). Never an OIDC or demo issuer.

@@ -5,12 +5,15 @@ from __future__ import annotations
 
 import re
 from functools import lru_cache
+from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
 
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import URL
+
+from app.application.repository_policy import RepositoryPolicy
 
 
 class Settings(BaseSettings):
@@ -43,6 +46,8 @@ class Settings(BaseSettings):
     oidc_access_token_type_value: str = Field(default="Bearer", min_length=1, max_length=255)
     api_page_size_default: int = Field(default=50, ge=1, le=500)
     api_page_size_max: int = Field(default=200, ge=1, le=500)
+    repository_policy: RepositoryPolicy | None = None
+    governance_repository_root: Path | None = None
     catalog_import_max_input_bytes: int = Field(
         default=100 * 1024 * 1024,
         ge=1,
@@ -58,6 +63,13 @@ class Settings(BaseSettings):
     batch_command_gate_timeout_ms: int = Field(default=120_000, ge=100, le=3_600_000)
     batch_command_statement_timeout_ms: int = Field(default=300_000, ge=1_000, le=3_600_000)
     batch_command_transaction_timeout_ms: int = Field(default=1_800_000, ge=1_000, le=7_200_000)
+
+    @field_validator("governance_repository_root")
+    @classmethod
+    def validate_governance_root(cls, value: Path | None) -> Path | None:
+        if value is not None and not value.is_absolute():
+            raise ValueError("The Governance repository root must be absolute.")
+        return value
 
     @field_validator("oidc_issuer_url", "oidc_jwks_url")
     @classmethod

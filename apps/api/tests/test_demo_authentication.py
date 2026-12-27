@@ -146,6 +146,12 @@ def test_demo_bootstrap_and_authorization(db_engine, monkeypatch) -> None:
             assert denied_response.status_code == 403
             allowed = client.get(f"/api/v1/tenants/{DEMO_TENANT_ID}/catalogs", headers=headers)
             assert allowed.status_code == 200
+            repositories = f"/api/v1/tenants/{DEMO_TENANT_ID}/technical-repositories"
+            assert client.post(repositories, json={
+                "name": "Denied", "locator": "https://git.example.test/team/oscal.git",
+                "ref": "refs/heads/main", "roots": ["."],
+            }, headers=headers).status_code == 403
+            assert client.post(f"{repositories}/{uuid4()}/sync", headers=headers).status_code == 403
             principal = dependencies.get_current_principal(
                 HTTPAuthorizationCredentials(scheme="Bearer", credentials=SECRET)
             )

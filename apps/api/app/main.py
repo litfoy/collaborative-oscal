@@ -7,6 +7,7 @@ from fastapi import FastAPI, Request
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from app.api.assessment_plan_routes import router as assessment_plan_router
 from app.api.assessment_result_routes import router as assessment_result_router
@@ -19,6 +20,9 @@ from app.api.mapping_routes import router as mapping_router
 from app.api.profile_routes import router as profile_router
 from app.api.routes import router as api_router
 from app.api.system_security_plan_routes import router as system_security_plan_router
+from app.api.technical_repository_routes import repository_error_handler
+from app.api.technical_repository_routes import router as technical_repository_router
+from app.application.repository_contracts import RepositoryError
 from app.config import get_settings
 from app.persistence.command_boundary import CommandError
 
@@ -62,13 +66,24 @@ app.include_router(profile_router)
 app.include_router(implementation_router)
 app.include_router(mapping_router)
 app.include_router(system_security_plan_router)
+app.include_router(technical_repository_router)
 app.add_exception_handler(CommandError, command_error_handler)
+app.add_exception_handler(RepositoryError, repository_error_handler)
 
 
 @app.exception_handler(RequestValidationError)
 async def log_component_definition_validation_error(
     request: Request, error: RequestValidationError
 ):
+    if "technical-repositories" in request.url.path.split("/"):
+        return JSONResponse(
+            status_code=422,
+            headers={"Cache-Control": "no-store"},
+            content={"detail": [
+                {"type": detail["type"], "msg": "Invalid repository request field."}
+                for detail in error.errors()
+            ]},
+        )
     if request.method == "PUT" and "/component-definitions/" in request.url.path:
         errors = [
             {

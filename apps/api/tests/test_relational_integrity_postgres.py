@@ -23,6 +23,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from alembic import command
+from alembic.script import ScriptDirectory
 from collaborative_oscal_oscal.catalog_index import canonical_json_sha256
 from pydantic import ValidationError
 from sqlalchemy import Connection, Engine, text
@@ -66,7 +67,6 @@ pytestmark = [pytest.mark.integration, pytest.mark.database_roles]
 
 PREVIOUS_HEAD = "c8d1e4f7a2b9"
 INTEGRITY_HEAD = "d9e2a6b4c1f8"
-CURRENT_HEAD = "e8b2f4c6d0a3"
 FK_VIOLATION = "23503"
 CHECK_VIOLATION = "23514"
 NOT_NULL_VIOLATION = "23502"
@@ -1490,7 +1490,7 @@ def test_clean_installation_reaches_head_with_the_new_objects(db_engine: Engine)
         command.upgrade(config, "head")
         # The 29.1c2 objects persist at the current head (29.1c3 and 29.1c4a build on it).
         assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == (
-            CURRENT_HEAD
+            ScriptDirectory.from_config(config).get_current_head()
         )
         names = set(
             connection.execute(

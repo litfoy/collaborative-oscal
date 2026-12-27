@@ -317,10 +317,13 @@ class _Bases:
 # --- F01 Clean installation ---------------------------------------------------------------
 
 
-def test_f01_single_alembic_head_is_the_journal_foundation() -> None:
+def test_f01_single_alembic_head_retains_the_journal_foundation() -> None:
     script = ScriptDirectory.from_config(Config(str(ALEMBIC_INI)))
-    # The foundation is completed by its forward corrections (single head).
-    assert script.get_heads() == [ORDERING_HEAD]
+    head = script.get_current_head()
+    assert head is not None
+    # The deployment head descends from the foundation and its forward corrections.
+    ancestors = {revision.revision for revision in script.iterate_revisions(head, "base")}
+    assert ORDERING_HEAD in ancestors
     assert script.get_revision(ORDERING_HEAD).down_revision == INTEGRITY_HEAD
     assert script.get_revision(INTEGRITY_HEAD).down_revision == JOURNAL_HEAD
     assert script.get_revision(JOURNAL_HEAD).down_revision == ASSIGNMENT_HEAD
@@ -330,7 +333,7 @@ def test_f01_clean_installation_creates_the_expected_schema(db_engine: Engine) -
     with _isolated_schema(db_engine) as (connection, config, schema):
         command.upgrade(config, "head")
         assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == (
-            ORDERING_HEAD
+            ScriptDirectory.from_config(config).get_current_head()
         )
         columns = _columns(connection, schema)
         assert columns[HEADS] == ["tenant_id", "system_id", "last_position", "coverage_origin"]

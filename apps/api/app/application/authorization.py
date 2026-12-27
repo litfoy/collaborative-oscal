@@ -14,7 +14,17 @@ from app.domain.identity.models import (
 )
 
 ROLE_PERMISSIONS: dict[TenantRole, frozenset[Permission]] = {
-    TenantRole.TENANT_ADMIN: frozenset(Permission),
+    TenantRole.TENANT_ADMIN: frozenset(
+        {
+            Permission.TENANT_READ,
+            Permission.TENANT_MANAGE,
+            Permission.CATALOG_READ,
+            Permission.CATALOG_WRITE,
+            Permission.CATALOG_IMPORT,
+            Permission.REPOSITORY_MANAGE,
+            Permission.REPOSITORY_SYNC,
+        }
+    ),
     TenantRole.CATALOG_EDITOR: frozenset(
         {
             Permission.TENANT_READ,

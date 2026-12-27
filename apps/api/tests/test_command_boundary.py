@@ -248,11 +248,32 @@ def test_every_rest_mutation_runs_through_the_command_boundary() -> None:
     ]
     assert mutating
     missing = []
+    repository_commands = {
+        "register": ("register",),
+        "update": ("update",),
+        "deactivate": ("deactivate",),
+        "sync": ("_activate", "_record_failure"),
+    }
+    repository_module = "app.api.technical_repository_routes"
+    repository_service = importlib.import_module(
+        "app.application.technical_repository_service"
+    ).TechnicalRepositoryService
     for route in mutating:
         source = inspect.getsource(route.endpoint)
+        if route.endpoint.__module__ == repository_module:
+            name = route.endpoint.__name__
+            assert name in repository_commands
+            assert ("service.synchronize" if name == "sync" else f"service.{name}") in source
+            for entry_point in repository_commands[name]:
+                assert "self._command(" in inspect.getsource(
+                    getattr(repository_service, entry_point)
+                )
+            continue
         if "run_api_command" not in source and "_import(" not in source:
             missing.append(route.path)
     assert missing == []
+    repository_boundary = inspect.getsource(repository_service._command)
+    assert "CommandBoundary(" in repository_boundary and "run_command(" in repository_boundary
     import_source = inspect.getsource(importlib.import_module("app.api.catalog_import_routes"))
     assert "run_api_command" in import_source and "tenant_command_boundary" in import_source
 

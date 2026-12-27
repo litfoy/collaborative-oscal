@@ -387,6 +387,17 @@ RUNTIME_TABLE_ACCESS: Mapping[str, RuntimeTableAccess] = {
         note="AssessmentResultService.update_result and publication; import source immutable.",
     ),
     "assessment_result_versions": RuntimeTableAccess(TableClass.IMMUTABLE, _APPEND),
+    "technical_repository_sources": RuntimeTableAccess(
+        TableClass.WORKING,
+        _APPEND,
+        update_columns=(
+            "name", "ref", "roots", "active", "version", "generation", "snapshot_id",
+            "activated_at", "last_attempt",
+        ),
+        protected_columns=("tenant_id", "id", "locator"),
+    ),
+    "technical_repository_snapshots": RuntimeTableAccess(TableClass.IMMUTABLE, _APPEND),
+    "technical_repository_catalogs": RuntimeTableAccess(TableClass.IMMUTABLE, _APPEND),
     # ADR 0029 §7/§8 (29.1c4a): no direct journal or head access for any business role.
     # Heads are initialized by the owner-defined trigger trg_system_journal_head_initialize
     # (SECURITY DEFINER); no writer appends events before the coordinated activation.

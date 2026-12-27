@@ -674,9 +674,12 @@ def test_association_check_runs_after_relational_constraints(
 # --- Migration c6d4a8e2f0b1 ----------------------------------------------------------------
 
 
-def test_integrity_revision_is_the_single_head_after_the_foundation() -> None:
+def test_single_head_preserves_the_integrity_revision_chain() -> None:
     script = ScriptDirectory.from_config(Config(str(ALEMBIC_INI)))
-    assert script.get_heads() == [ORDERING_HEAD]
+    head = script.get_current_head()  # Rejects a branched migration graph.
+    assert head is not None
+    ancestors = {revision.revision for revision in script.iterate_revisions(head, "base")}
+    assert ORDERING_HEAD in ancestors
     assert script.get_revision(ORDERING_HEAD).down_revision == INTEGRITY_HEAD
     assert script.get_revision(INTEGRITY_HEAD).down_revision == JOURNAL_HEAD
     assert script.get_revision(JOURNAL_HEAD).down_revision == ASSIGNMENT_HEAD
